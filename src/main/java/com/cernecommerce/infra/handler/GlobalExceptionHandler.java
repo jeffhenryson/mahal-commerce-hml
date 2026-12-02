@@ -222,6 +222,10 @@ import com.cernecommerce.core.domain.exception.pdv.SessionAssetUnavailableExcept
 import com.cernecommerce.core.domain.exception.pdv.SessionModalityDuploException;
 import com.cernecommerce.core.domain.exception.pdv.SessionEssenceNotAllowedException;
 import com.cernecommerce.core.domain.exception.pdv.SessionPromoExcludedException;
+import com.cernecommerce.core.domain.exception.pdv.SessionCustomerRequiredException;
+import com.cernecommerce.core.domain.exception.pdv.CustomerPackageInvalidException;
+import com.cernecommerce.core.domain.exception.pdv.CustomerPackageExpiredException;
+import com.cernecommerce.core.domain.exception.pdv.CustomerPackageLimitException;
 import com.cernecommerce.core.domain.exception.pdv.SessionPromoRequiresOpenPackageException;
 import com.cernecommerce.core.domain.exception.pdv.SessionCollectedException;
 import com.cernecommerce.core.domain.exception.pdv.SessionAddonNotAfterDeliveryException;
@@ -2017,6 +2021,33 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleSessionPromoRequiresOpenPackage(SessionPromoRequiresOpenPackageException ex,
             HttpServletRequest req) {
         return error(HttpStatus.CONFLICT, ex.getMessage(), "SESSION_PROMO_REQUIRES_OPEN_PACKAGE", req);
+    }
+
+    // PDV-F064 — sessão com a essência que o cliente já comprou.
+    @ExceptionHandler(SessionCustomerRequiredException.class)
+    public ResponseEntity<ApiError> handleSessionCustomerRequired(SessionCustomerRequiredException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "SESSION_CUSTOMER_REQUIRED", req);
+    }
+
+    @ExceptionHandler(CustomerPackageInvalidException.class)
+    public ResponseEntity<ApiError> handleCustomerPackageInvalid(CustomerPackageInvalidException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "CUSTOMER_PACKAGE_INVALID", req);
+    }
+
+    @ExceptionHandler(CustomerPackageExpiredException.class)
+    public ResponseEntity<ApiError> handleCustomerPackageExpired(CustomerPackageExpiredException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "CUSTOMER_PACKAGE_EXPIRED", req);
+    }
+
+    @ExceptionHandler(CustomerPackageLimitException.class)
+    public ResponseEntity<CustomerPackageLimitError> handleCustomerPackageLimit(CustomerPackageLimitException ex,
+            HttpServletRequest req) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new CustomerPackageLimitError(ex.getMessage(),
+                "CUSTOMER_PACKAGE_LIMIT", Instant.now(), req.getRequestURI(), MDC.get("traceId"), ex.usos(),
+                ex.limite()));
     }
 
     @ExceptionHandler(SessionPromoExcludedException.class)

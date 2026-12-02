@@ -128,7 +128,8 @@ public class SessionMenuRepositoryImpl implements SessionMenuRepository {
                 .map(e -> new SessionSettings(e.getVasoPadraoCodigo(), e.getVasoGrandeCodigo(),
                         e.getUpgradeVasoGrandePreco(), SessionSettings.parseDias(e.getDiasDuploRosh()),
                         e.getUpgradeCarvaoJumboPreco(), e.getItensPessoaisPreco(), e.getCompraEssenciaDesconto(),
-                        e.getPromoEssenciaPreco()))
+                        e.getPromoEssenciaPreco(), e.getEssenciaClienteDesconto(),
+                        e.getEssenciaClienteValidadeDias()))
                 .orElseGet(SessionSettings::defaults);
     }
 
@@ -137,7 +138,8 @@ public class SessionMenuRepositoryImpl implements SessionMenuRepository {
         settingsJpa.save(new SessionSettingsEntity(SessionSettingsEntity.SINGLETON_ID, settings.vasoPadraoCodigo(),
                 settings.vasoGrandeCodigo(), settings.upgradeVasoGrandePreco(), settings.diasDuploRoshAsText(),
                 settings.upgradeCarvaoJumboPreco(), settings.itensPessoaisPreco(), settings.compraEssenciaDesconto(),
-                settings.promoEssenciaPreco()));
+                settings.promoEssenciaPreco(), settings.essenciaClienteDesconto(),
+                settings.essenciaClienteValidadeDias()));
         return getSettings();
     }
 

@@ -58,6 +58,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -408,7 +409,15 @@ public class PdvComandaController {
                     .map(orderConverter::toResponse).toList());
             return o;
         }).toList());
-        dto.setSessions(entry.sessions().stream().map(ComandaSessionTimelineDTO::of).toList());
+        // PDV-F064 — o número do uso do pacote do cliente já veio nos itens: a linha do tempo reaproveita.
+        Map<Long, Integer> usoPorItem = new HashMap<>();
+        dto.getItems().forEach(i -> {
+            if (i.getEssenciaClienteUso() != null) {
+                usoPorItem.put(i.getId(), i.getEssenciaClienteUso());
+            }
+        });
+        dto.setSessions(entry.sessions().stream()
+                .map(t -> ComandaSessionTimelineDTO.of(t, usoPorItem.get(t.itemId()))).toList());
         dto.setAberturaAtePrimeiraSessaoMin(entry.aberturaAtePrimeiraSessaoMin());
         dto.setUltimoRecolhimentoAteEncerramentoMin(entry.ultimoRecolhimentoAteEncerramentoMin());
         enrichCustomerNames(List.of(dto));

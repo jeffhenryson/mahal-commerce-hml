@@ -88,8 +88,21 @@ public class AddSessionRequest {
             + "marcado para a modalidade e não aceitam DUPLO. PDV-F062 — PROMO_ESSENCIA: preço fechado "
             + "(promoEssenciaPreco, R$ 10) com lata já aberta no Salão (409 SESSION_PROMO_REQUIRES_OPEN_PACKAGE), "
             + "sabor não marcado fora da promo (409 SESSION_PROMO_EXCLUDED), mescla vale, DUPLO não; vaso grande, "
-            + "jumbo e adicionais somam por cima e pacotes é ignorado. Não muda na edição.", defaultValue = "PADRAO")
+            + "jumbo e adicionais somam por cima e pacotes é ignorado. PDV-F064 — ESSENCIA_CLIENTE: o pacote que o "
+            + "cliente comprou antes (pedidoItemId), faixa da ficha menos essenciaClienteDesconto, sem gastar lata "
+            + "nem estoque; essenciaSku é o SKU do item, um sabor só, DUPLO não. Não muda na edição.",
+            defaultValue = "PADRAO")
     private SessionModality modalidade;
+
+    @Schema(description = "PDV-F064 — o item de pedido (GET /pdv/clientes/{customerId}/essencias-compradas) cujo "
+            + "pacote o cliente trouxe. Obrigatório em ESSENCIA_CLIENTE; ignorado nas outras. Mesa sem cliente: 400 "
+            + "SESSION_CUSTOMER_REQUIRED; item que não é pacote dele que vale, ou sabor diferente: 400 "
+            + "CUSTOMER_PACKAGE_INVALID; fora da validade: 400 CUSTOMER_PACKAGE_EXPIRED.", example = "501")
+    private Long pedidoItemId;
+
+    @Schema(description = "PDV-F064 — o operador confirmou usar o pacote do cliente acima do limite de usos. Sem "
+            + "ele, no limite: 409 CUSTOMER_PACKAGE_LIMIT com usos e limite.", defaultValue = "false")
+    private boolean usarAcimaDoLimite;
 
     @jakarta.validation.Valid
     @Schema(description = "PDV-F061 — pacotes da loja (Central de essências). Obrigatório em COMPRA_ESSENCIA e "

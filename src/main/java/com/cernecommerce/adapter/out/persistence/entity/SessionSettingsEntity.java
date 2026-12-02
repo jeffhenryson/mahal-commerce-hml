@@ -44,4 +44,11 @@ public class SessionSettingsEntity {
     // PDV-F062 (V207) — preço fechado da promo de essência.
     @Column(name = "promo_essencia_preco", nullable = false, precision = 12, scale = 2)
     private BigDecimal promoEssenciaPreco;
+
+    // PDV-F064 (V214) — desconto da sessão com a essência do cliente e validade do pacote dele (nula = sem).
+    @Column(name = "essencia_cliente_desconto", nullable = false, precision = 10, scale = 2)
+    private BigDecimal essenciaClienteDesconto;
+
+    @Column(name = "essencia_cliente_validade_dias")
+    private Integer essenciaClienteValidadeDias;
 }

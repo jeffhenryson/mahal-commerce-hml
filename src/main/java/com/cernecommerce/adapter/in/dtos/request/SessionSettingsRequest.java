@@ -1,8 +1,10 @@
 package com.cernecommerce.adapter.in.dtos.request;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -58,4 +60,24 @@ public class SessionSettingsRequest {
     @Schema(description = "PDV-F062 — preço fechado da sessão \"Promo de essência\" (lata já aberta), "
             + "qualquer que seja a faixa. Omitido = mantém o atual.", example = "10.00")
     private BigDecimal promoEssenciaPreco;
+
+    @DecimalMin("0.00")
+    @Digits(integer = 8, fraction = 2)
+    @Schema(description = "PDV-F064 — quanto a sessão com a essência que o cliente já comprou sai mais barata "
+            + "que a faixa. Omitido = mantém o atual.", example = "5.00")
+    private BigDecimal essenciaClienteDesconto;
+
+    @Min(1)
+    @Schema(description = "PDV-F064 — dias, contados da conclusão da compra, em que o pacote do cliente vale "
+            + "para a sessão. null = sem validade; omitido = mantém o atual.", example = "90", nullable = true)
+    private Integer essenciaClienteValidadeDias;
+
+    /** O campo veio no corpo (mesmo nulo): null limpa a validade, ausente mantém a atual. */
+    @JsonIgnore
+    private boolean essenciaClienteValidadeDiasInformada;
+
+    public void setEssenciaClienteValidadeDias(Integer essenciaClienteValidadeDias) {
+        this.essenciaClienteValidadeDias = essenciaClienteValidadeDias;
+        this.essenciaClienteValidadeDiasInformada = true;
+    }
 }

@@ -670,8 +670,9 @@ public record ComandaItem(
      */
     public boolean consumedStock() {
         // PDV-F061 — a sessão das modalidades novas carimba o sabor sem gastar lata: quem baixou estoque
-        // foram as linhas de pacote, que se desfazem por conta própria.
-        if (mode == ConsumptionMode.SESSAO && effectiveModality().usesStorePackages()) {
+        // foram as linhas de pacote, que se desfazem por conta própria. PDV-F064 — a essência do cliente
+        // também só carimba: o pacote é dele, e devolver o sabor ao Salão inventaria saldo.
+        if (mode == ConsumptionMode.SESSAO && effectiveModality().stampsEssenceOnly()) {
             return false;
         }
         return mode.isCatalogLine() || essenceSku != null;

@@ -21,7 +21,7 @@ import java.time.Instant;
 public record SessionTimeline(Long itemId, ConsumptionMode mode, Long linkedItemId, String productName,
         boolean pagarNoFinal, SessionStatus status, boolean desistida, Espera esperouPor,
         Instant lancadaEm, Instant pagaEm, Instant inicioEm, Instant entregueEm, Instant recolhidaEm,
-        Long esperaMin, Long preparoMin, Long naMesaMin, Long totalMin) {
+        Long esperaMin, Long preparoMin, Long naMesaMin, Long totalMin, SessionModality modalidade) {
 
     /** O que a sessão esperou antes de ir ao preparo. */
     public enum Espera { PAGAMENTO, FILA }
@@ -48,7 +48,9 @@ public record SessionTimeline(Long itemId, ConsumptionMode mode, Long linkedItem
                 backfill ? null : minutes(item.addedAt(), s.startedAt()),
                 minutes(s.startedAt(), fimPreparo),
                 minutes(s.deliveredAt(), s.collectedAt()),
-                minutes(item.addedAt(), s.collectedAt()));
+                minutes(item.addedAt(), s.collectedAt()),
+                // PDV-F064 — o selo da modalidade na linha do tempo. O 2º rosh não tem modalidade própria.
+                item.mode() == ConsumptionMode.SESSAO ? item.effectiveModality() : null);
     }
 
     private static Espera esperaDe(ComandaItem item, SessionProgress s) {

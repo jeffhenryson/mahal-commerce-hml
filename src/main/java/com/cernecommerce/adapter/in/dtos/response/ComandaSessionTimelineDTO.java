@@ -30,12 +30,21 @@ public record ComandaSessionTimelineDTO(
         @Schema(description = "lancadaEm → inicioEm") Long esperaMin,
         @Schema(description = "inicioEm → entregueEm (ou recolhidaEm, se desistida)") Long preparoMin,
         @Schema(description = "entregueEm → recolhidaEm") Long naMesaMin,
-        @Schema(description = "lancadaEm → recolhidaEm") Long totalMin) {
+        @Schema(description = "lancadaEm → recolhidaEm") Long totalMin,
+        @Schema(description = "PDV-F064 — modalidade da sessão (PADRAO, COMPRA_ESSENCIA, ITENS_PESSOAIS, "
+                + "PROMO_ESSENCIA, ESSENCIA_CLIENTE). Nula no 2º rosh.", nullable = true) String modalidade,
+        @Schema(description = "PDV-F064 — na ESSENCIA_CLIENTE, o número deste uso no pacote do cliente (1, 2, …); "
+                + "nulo nas outras e no uso estornado.", nullable = true) Integer essenciaClienteUso) {
 
     public static ComandaSessionTimelineDTO of(SessionTimeline t) {
+        return of(t, null);
+    }
+
+    /** @param essenciaClienteUso o número do uso do pacote do cliente desta sessão; nulo fora da ESSENCIA_CLIENTE */
+    public static ComandaSessionTimelineDTO of(SessionTimeline t, Integer essenciaClienteUso) {
         return new ComandaSessionTimelineDTO(t.itemId(), t.mode(), t.linkedItemId(), t.productName(),
                 t.pagarNoFinal(), t.status(), t.desistida(), t.esperouPor(), t.lancadaEm(), t.pagaEm(),
                 t.inicioEm(), t.entregueEm(), t.recolhidaEm(), t.esperaMin(), t.preparoMin(), t.naMesaMin(),
-                t.totalMin());
+                t.totalMin(), t.modalidade() == null ? null : t.modalidade().name(), essenciaClienteUso);
     }
 }

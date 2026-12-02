@@ -14,16 +14,21 @@ import java.util.stream.Collectors;
  * quanto custa o upgrade, em quais dias da semana o 2º rosh sai de graça ("duplo rosh") e quanto o
  * carvão jumbo soma à sessão (V168). PDV-F061 (V191): o preço da sessão com itens pessoais e o
  * desconto da sessão com compra de essência. PDV-F062 (V207): o preço fechado da "Promo de essência".
+ * PDV-F064 (V214): o desconto da sessão com a essência que o cliente já comprou e a validade, em dias,
+ * do pacote dele (nula = sem validade).
  */
 public record SessionSettings(String vasoPadraoCodigo, String vasoGrandeCodigo, BigDecimal upgradeVasoGrandePreco,
         Set<DayOfWeek> diasDuploRosh, BigDecimal upgradeCarvaoJumboPreco, BigDecimal itensPessoaisPreco,
-        BigDecimal compraEssenciaDesconto, BigDecimal promoEssenciaPreco) {
+        BigDecimal compraEssenciaDesconto, BigDecimal promoEssenciaPreco, BigDecimal essenciaClienteDesconto,
+        Integer essenciaClienteValidadeDias) {
 
     /** Padrões da V191: R$ 60 com itens pessoais e R$ 5 de desconto na compra de essência. */
     public static final BigDecimal ITENS_PESSOAIS_PRECO_PADRAO = new BigDecimal("60.00");
     public static final BigDecimal COMPRA_ESSENCIA_DESCONTO_PADRAO = new BigDecimal("5.00");
     /** Padrão da V207: a promo de essência sai a R$ 10. */
     public static final BigDecimal PROMO_ESSENCIA_PRECO_PADRAO = new BigDecimal("10.00");
+    /** Padrão da V214: R$ 5 de desconto na sessão com a essência do cliente. */
+    public static final BigDecimal ESSENCIA_CLIENTE_DESCONTO_PADRAO = new BigDecimal("5.00");
 
     public SessionSettings {
         vasoPadraoCodigo = normalizeCode(vasoPadraoCodigo);
@@ -58,6 +63,23 @@ public record SessionSettings(String vasoPadraoCodigo, String vasoGrandeCodigo, 
         if (promoEssenciaPreco.signum() <= 0) {
             throw new IllegalArgumentException("preço da promo de essência tem de ser maior que zero");
         }
+        if (essenciaClienteDesconto == null) {
+            essenciaClienteDesconto = ESSENCIA_CLIENTE_DESCONTO_PADRAO;
+        }
+        if (essenciaClienteDesconto.signum() < 0) {
+            throw new IllegalArgumentException("desconto da essência do cliente não pode ser negativo");
+        }
+        if (essenciaClienteValidadeDias != null && essenciaClienteValidadeDias <= 0) {
+            throw new IllegalArgumentException("validade da essência do cliente tem de ser maior que zero");
+        }
+    }
+
+    /** Sem a essência do cliente (PDV-F064): valem os padrões da V214, sem validade. */
+    public SessionSettings(String vasoPadraoCodigo, String vasoGrandeCodigo, BigDecimal upgradeVasoGrandePreco,
+            Set<DayOfWeek> diasDuploRosh, BigDecimal upgradeCarvaoJumboPreco, BigDecimal itensPessoaisPreco,
+            BigDecimal compraEssenciaDesconto, BigDecimal promoEssenciaPreco) {
+        this(vasoPadraoCodigo, vasoGrandeCodigo, upgradeVasoGrandePreco, diasDuploRosh, upgradeCarvaoJumboPreco,
+                itensPessoaisPreco, compraEssenciaDesconto, promoEssenciaPreco, null, null);
     }
 
     /** Sem o preço da promo (PDV-F062): vale o padrão da V207. */

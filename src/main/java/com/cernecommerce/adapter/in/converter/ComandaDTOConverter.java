@@ -6,10 +6,26 @@ import com.cernecommerce.adapter.in.dtos.response.ComandaItemResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.ComandaResponseDTO;
 import com.cernecommerce.core.domain.model.pdv.Comanda;
 import com.cernecommerce.core.domain.model.pdv.ComandaItem;
+import com.cernecommerce.core.domain.model.pdv.SessionModality;
+import com.cernecommerce.core.ports.in.EssenciaClienteUseCase;
+import com.cernecommerce.core.ports.in.EssenciaClienteUseCase.UsoDaSessao;
+import com.cernecommerce.core.domain.model.pedido.ConsumptionMode;
 
 import java.util.List;
+import java.util.Map;
 
 public class ComandaDTOConverter {
+
+    /** PDV-F064 — o uso do pacote do cliente de cada sessão ESSENCIA_CLIENTE. Nulo nos testes que não o usam. */
+    private final EssenciaClienteUseCase essenciaCliente;
+
+    public ComandaDTOConverter() {
+        this(null);
+    }
+
+    public ComandaDTOConverter(EssenciaClienteUseCase essenciaCliente) {
+        this.essenciaCliente = essenciaCliente;
+    }
 
     public ComandaResponseDTO toResponse(Comanda comanda) {
         ComandaResponseDTO dto = new ComandaResponseDTO();
@@ -19,7 +35,8 @@ public class ComandaDTOConverter {
         dto.setTableOrCustomerLabel(comanda.tableOrCustomerLabel());
         dto.setCustomerId(comanda.customerId());
         dto.setStatus(comanda.status().name());
-        dto.setItems(comanda.items().stream().map(this::toResponse).toList());
+        Map<Long, UsoDaSessao> usos = customerPackageUses(comanda);
+        dto.setItems(comanda.items().stream().map(item -> toResponse(item, usos)).toList());
         dto.setRunningTotal(comanda.runningTotal());
         dto.setPromotionDiscountTotal(comanda.promotionDiscountTotal());
         dto.setAmountReceivable(comanda.amountReceivable());
@@ -34,8 +51,26 @@ public class ComandaDTOConverter {
         return comandas.stream().map(this::toResponse).toList();
     }
 
-    private ComandaItemResponseDTO toResponse(ComandaItem item) {
+    /** PDV-F064 — só consulta quando a mesa tem sessão com a essência do cliente. */
+    private Map<Long, UsoDaSessao> customerPackageUses(Comanda comanda) {
+        if (essenciaCliente == null) {
+            return Map.of();
+        }
+        List<Long> ids = comanda.items().stream()
+                .filter(i -> i.id() != null && i.mode() == ConsumptionMode.SESSAO
+                        && i.effectiveModality() == SessionModality.ESSENCIA_CLIENTE)
+                .map(ComandaItem::id)
+                .toList();
+        return ids.isEmpty() ? Map.of() : essenciaCliente.usosDasSessoes(ids);
+    }
+
+    private ComandaItemResponseDTO toResponse(ComandaItem item, Map<Long, UsoDaSessao> usos) {
         ComandaItemResponseDTO dto = new ComandaItemResponseDTO();
+        UsoDaSessao uso = item.id() == null ? null : usos.get(item.id());
+        if (uso != null) {
+            dto.setPedidoItemId(uso.pedidoItemId());
+            dto.setEssenciaClienteUso(uso.ordem());
+        }
         dto.setId(item.id());
         dto.setSku(item.sku());
         dto.setProductName(item.productName());

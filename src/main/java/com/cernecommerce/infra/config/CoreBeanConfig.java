@@ -209,6 +209,7 @@ import com.cernecommerce.core.ports.out.crm.CustomerTagRepository;
 import com.cernecommerce.core.ports.out.crm.StageTransitionRepository;
 import com.cernecommerce.core.ports.out.crm.TagRepository;
 import com.cernecommerce.core.service.ComandaService;
+import com.cernecommerce.core.service.EssenciaClienteService;
 import com.cernecommerce.core.service.SessionMenuService;
 import com.cernecommerce.core.ports.out.pdv.SessionMenuRepository;
 import com.cernecommerce.core.service.OrderReportService;
@@ -563,13 +564,29 @@ class CoreBeanConfig {
             // Salão; desligar exige o SKU do sabor em toda sessão nova.
             @Value("${pdv.sessao.essencia-livre-permitida:true}") boolean freeTextEssenceAllowed,
             // Promoção por quantidade ("leve 4 por R$ 10"), recalculada a cada item da mesa.
-            QuantityPromotionUseCase quantityPromotionUseCase) {
+            QuantityPromotionUseCase quantityPromotionUseCase,
+            // PDV-F064 — a sessão com a essência que o cliente já comprou.
+            EssenciaClienteService essenciaClienteService) {
         ComandaService service = new ComandaService(comandaRepository, estoqueUseCase, orderRepository,
                 orderPaymentRepository, cashbackUseCase, pdvService, notificationUseCase,
                 userRepository, serviceFeePercent, kitBuilderUseCase, sessionMenuService, legacySessionEnabled,
                 catalogItemsEnabled, freeTextEssenceAllowed);
         service.setQuantityPromotions(quantityPromotionUseCase);
+        service.setEssenciaCliente(essenciaClienteService);
         return service;
+    }
+
+    /**
+     * PDV-F064 — o pacote de essência que o cliente comprou e traz para a sessão. Bean concreto porque o
+     * ComandaService chama as validações e o registro do uso na transação dele; o controller e o conversor
+     * da comanda o recebem como {@code EssenciaClienteUseCase}.
+     */
+    @Bean
+    EssenciaClienteService essenciaClienteService(
+            com.cernecommerce.core.ports.out.pdv.EssencePackageUsageRepository essencePackageUsageRepository,
+            EstoqueUseCase estoqueUseCase, SessionMenuService sessionMenuService, UserRepository userRepository) {
+        return new EssenciaClienteService(essencePackageUsageRepository, estoqueUseCase, sessionMenuService,
+                userRepository, Clock.systemUTC());
     }
 
     /** Autoatendimento do Salão: QR por mesa, destaques do dia, mesa ocupada e a fila de solicitações do PDV. */

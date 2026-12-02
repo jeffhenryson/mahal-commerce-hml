@@ -140,9 +140,17 @@ public class ComandaItemResponseDTO {
             + "desconto.")
     private BigDecimal storeDiscountAmount;
 
-    @Schema(description = "PDV-F061 — modalidade da linha de sessão: PADRAO, COMPRA_ESSENCIA, ITENS_PESSOAIS ou PROMO_ESSENCIA (PDV-F062). "
-            + "Nulo nas linhas que não são sessão; ausente nas sessões antigas (= PADRAO).")
+    @Schema(description = "PDV-F061 — modalidade da linha de sessão: PADRAO, COMPRA_ESSENCIA, ITENS_PESSOAIS, PROMO_ESSENCIA (PDV-F062) "
+            + "ou ESSENCIA_CLIENTE (PDV-F064). Nulo nas linhas que não são sessão; ausente nas sessões antigas (= PADRAO).")
     private String modalidade;
+
+    @Schema(description = "PDV-F064 — na sessão ESSENCIA_CLIENTE, o item de pedido do pacote que o cliente trouxe. "
+            + "Nulo nas outras linhas.", nullable = true)
+    private Long pedidoItemId;
+
+    @Schema(description = "PDV-F064 — na sessão ESSENCIA_CLIENTE, o número deste uso no pacote (1, 2, …), contando "
+            + "os usos não estornados até ele. Nulo nas outras linhas e quando o uso foi estornado.", nullable = true)
+    private Integer essenciaClienteUso;
 
     @Schema(description = "PDV-F061 — por que a linha (que não é rosh) está ligada à sessão de linkedItemId: "
             + "PACOTE_ESSENCIA (o pacote da compra de essência) ou ADICIONAL (adicional incluído com a sessão "

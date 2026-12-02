@@ -1,6 +1,8 @@
 package com.cernecommerce.core.service;
 
 import com.cernecommerce.core.domain.exception.pdv.SessionModalityDuploException;
+import com.cernecommerce.core.domain.exception.pdv.CustomerPackageInvalidException;
+import com.cernecommerce.core.domain.model.pdv.PurchasedEssenceItem;
 import com.cernecommerce.core.domain.exception.pdv.SessionPromoExcludedException;
 import com.cernecommerce.core.domain.exception.pdv.SessionPromoRequiresOpenPackageException;
 import com.cernecommerce.core.domain.exception.pdv.SessionPackagesRequiredException;
@@ -248,6 +250,9 @@ public class ComandaService implements ComandaUseCase {
 
     /** Promoção por quantidade ("leve 4 por R$ 10"); ver {@link #recalculatePromotions}. */
     private QuantityPromotionUseCase quantityPromotions;
+
+    /** PDV-F064 — o pacote de essência que o cliente trouxe. Nulo nos testes que não o exercitam. */
+    private EssenciaClienteService essenciaCliente;
 
     /** Categoria usada para resolver a taxa de cashback da linha de sessão, que não tem produto. */
     static final String SESSION_CASHBACK_CATEGORY = "Sessão";
@@ -616,6 +621,10 @@ public class ComandaService implements ComandaUseCase {
         // PDV-F027 — sem trava de sessão ativa: a mesa pode ter vários narguilés ao mesmo tempo. O
         // limite é o que a casa tem de utensílio, conferido logo abaixo.
 
+        // PDV-F064 — o pacote do cliente vem antes de tudo, na ordem do contrato com o front.
+        PurchasedEssenceItem pacoteCliente = command.modalidade() == SessionModality.ESSENCIA_CLIENTE
+                ? requireCustomerPackage(comanda, command) : null;
+
         // PDV-F042 — a essência do catálogo é validada antes de qualquer gravação e de reservar
         // utensílio: SKU que não é sabor de sessão não chega a criar a linha. PDV-F051 — até 2 sabores.
         List<Map.Entry<String, EstoqueUseCase.CatalogSaleInfo>> sabores =
@@ -641,8 +650,10 @@ public class ComandaService implements ComandaUseCase {
         // PDV-F050 — a faixa é a da essência (a maior, na mescla); o tierId do pedido só vale para o
         // sabor sem faixa na ficha e para a sessão em texto. PDV-F061 — itens pessoais não exigem faixa;
         // PDV-F062 — nem a promo, cujo preço é fechado.
+        // PDV-F064 — na essência do cliente vale só a faixa da ficha do sabor.
         SessionTier tier = tierFixed ? menu.requireActiveTier(command.tierId())
                 : tierIsOptional(modality) ? tierForOptional(menu, command.tierId(), sabores)
+                : modality == SessionModality.ESSENCIA_CLIENTE ? tierFor(menu, null, null, sabores)
                 : tierFor(menu, command.tierId(), null, sabores);
         SessionSettings settings = menu.settings();
         String notes = sessionNotes(essenceText(command.essencia(), sabores), vasoGrande);
@@ -677,7 +688,8 @@ public class ComandaService implements ComandaUseCase {
                 sessionProductName(modality, tier, settings, setup), ConsumptionMode.SESSAO, false, null, notes,
                 progress, setup).withModality(modality);
         // PDV-F061 — nas modalidades novas a sessão só carimba o sabor: quem sai do estoque são os pacotes.
-        ComandaItem item = (modality.usesStorePackages() ? stampEssence(linha, sabores)
+        // PDV-F064 — na essência do cliente também: o pacote é dele, nada sai do Salão.
+        ComandaItem item = (modality.stampsEssenceOnly() ? stampEssence(linha, sabores)
                 : consumeEssence(linha, sabores, comanda, username))
                 .withEssenceRatio(command.essenciaProporcao());
 
@@ -685,6 +697,9 @@ public class ComandaService implements ComandaUseCase {
         Long sessionItemId = newItemId(comanda, saved);
         if (!assets.isEmpty()) {
             menu.allocate(sessionItemId, assets);
+        }
+        if (pacoteCliente != null) {
+            essenciaCliente.recordUse(pacoteCliente, sessionItemId, comanda.tableOrCustomerLabel(), username);
         }
         if (!pacotes.isEmpty()) {
             moveStock(comanda, pacotes, username);
@@ -723,6 +738,8 @@ public class ComandaService implements ComandaUseCase {
             case ITENS_PESSOAIS -> settings.itensPessoaisPreco();
             // PDV-F062 — preço fechado, qualquer que seja a faixa (ou sem faixa).
             case PROMO_ESSENCIA -> settings.promoEssenciaPreco();
+            // PDV-F064 — a faixa da ficha menos o desconto da essência do cliente (nunca negativa).
+            case ESSENCIA_CLIENTE -> tier.preco().subtract(settings.essenciaClienteDesconto()).max(BigDecimal.ZERO);
         };
         return (setup.vasoGrande() ? base.add(settings.upgradeVasoGrandePreco()) : base)
                 .add(setup.addonsTotal()).add(settings.charcoalSurcharge(setup.charcoal(), setup.charcoalCourtesy()));
@@ -756,6 +773,8 @@ public class ComandaService implements ComandaUseCase {
             productName.append(" (itens pessoais)");
         } else if (modality == SessionModality.PROMO_ESSENCIA) {
             productName.append(" (promo de essência)");
+        } else if (modality == SessionModality.ESSENCIA_CLIENTE) {
+            productName.append(" (essência do cliente)");
         }
         if (setup.vasoGrande()) {
             productName.append(" + vaso grande");
@@ -798,6 +817,10 @@ public class ComandaService implements ComandaUseCase {
         }
         for (Map.Entry<String, EstoqueUseCase.CatalogSaleInfo> sabor : sabores) {
             var flags = sabor.getValue().sessionFlags();
+            // PDV-F064 — a essência do cliente não tem marcação: o pacote já é dele.
+            if (modality == SessionModality.ESSENCIA_CLIENTE) {
+                continue;
+            }
             // PDV-F062 — na promo a marcação é "fora da promo" (as deluxe), com erro próprio.
             if (modality == SessionModality.PROMO_ESSENCIA) {
                 if (!flags.promoEssencia()) {
@@ -1070,8 +1093,16 @@ public class ComandaService implements ComandaUseCase {
         // novo no addSession; com repeticao=PADRAO, vira sessão padrão pela faixa.
         boolean repetePromo = origemModalidade == SessionModality.PROMO_ESSENCIA
                 && command.repeticao() != ComandaUseCase.RepeatMode.PADRAO;
-        SessionModality modalidade = comEssenciasCompradas || repetePromo ? origemModalidade
-                : SessionModality.PADRAO;
+        // PDV-F064 — a essência do cliente se repete como novo uso do mesmo pacote, com as mesmas validações
+        // (o limite vale, salvo usarAcimaDoLimite); com repeticao=PADRAO, vira sessão padrão pela faixa.
+        boolean repeteEssenciaCliente = origemModalidade == SessionModality.ESSENCIA_CLIENTE
+                && command.repeticao() != ComandaUseCase.RepeatMode.PADRAO;
+        Long pedidoItemId = repeteEssenciaCliente
+                ? requireEssenciaCliente().orderItemOf(origem.id()).orElseThrow(() ->
+                        new CustomerPackageInvalidException("A sessão " + sourceItemId + " não tem pacote do cliente"))
+                : null;
+        SessionModality modalidade = comEssenciasCompradas || repetePromo || repeteEssenciaCliente
+                ? origemModalidade : SessionModality.PADRAO;
         if (comEssenciasCompradas) {
             Set<String> compradas = purchasedEssences(comanda, origem);
             for (String sku : new String[]{essenciaSku, essenciaSku2}) {
@@ -1088,7 +1119,7 @@ public class ComandaService implements ComandaUseCase {
                 essenciaSku, command.essenciaRoshSku(), essenciaSku2, null,
                 saborNovo ? null : origem.essenceRatio(),
                 // PDV-F057 — a cortesia do jumbo é decisão de quem repete, não herança da origem.
-                command.carvaoCortesia(), modalidade, List.of());
+                command.carvaoCortesia(), modalidade, List.of(), pedidoItemId, command.usarAcimaDoLimite());
         // PDV-F050 — trocando o sabor, a faixa é a da nova essência (a da origem só cobre o sabor sem
         // faixa); sem sabor novo, é cópia da origem. PDV-F061 — saindo de modalidade nova, a faixa sai
         // sempre do sabor: a origem pode não ter faixa, ou ter só a de informação.
@@ -1117,6 +1148,12 @@ public class ComandaService implements ComandaUseCase {
         // PDV-F061 — a modalidade não muda na edição: vale a da linha, com as mesmas regras do lançamento.
         SessionModality modality = antes.effectiveModality();
         requireModalityAllowed(modality, false, sabores);
+        // PDV-F064 — o pacote do cliente não muda na edição: o sabor continua o dele.
+        if (modality == SessionModality.ESSENCIA_CLIENTE
+                && (sabores.size() != 1 || !sabores.get(0).getKey().equals(antes.essenceSku()))) {
+            throw new CustomerPackageInvalidException("A essência da sessão com o pacote do cliente não muda: "
+                    + antes.essenceSku());
+        }
         boolean vasoGrande = command.vasoGrande() && modality.allowsVasoGrande();
 
         // PDV-F061 — os pacotes da loja: os pedidos (ou os atuais, se não vieram). Mudou o conjunto — ou,
@@ -1179,7 +1216,7 @@ public class ComandaService implements ComandaUseCase {
                 base = base.withRemovedItem(pacote.id());
             }
         }
-        if (modality.usesStorePackages()) {
+        if (modality.stampsEssenceOnly()) {
             // A sessão das modalidades novas só carimba o sabor: não há lata a devolver nem a gastar.
             depois = saborMudou ? stampEssence(depois, sabores) : depois.withEssenceStampFrom(antes);
         } else if (saborMudou) {
@@ -1286,6 +1323,32 @@ public class ComandaService implements ComandaUseCase {
     /** Ligado pelo {@code CoreBeanConfig}. Nulo nos testes antigos: a comanda não aplica promoção. */
     public void setQuantityPromotions(QuantityPromotionUseCase quantityPromotions) {
         this.quantityPromotions = quantityPromotions;
+    }
+
+    /** PDV-F064 — ligado pelo {@code CoreBeanConfig}. Sem ele, a sessão {@code ESSENCIA_CLIENTE} é recusada. */
+    public void setEssenciaCliente(EssenciaClienteService essenciaCliente) {
+        this.essenciaCliente = essenciaCliente;
+    }
+
+    private EssenciaClienteService requireEssenciaCliente() {
+        if (essenciaCliente == null) {
+            throw new IllegalStateException("essência do cliente não configurada neste ComandaService");
+        }
+        return essenciaCliente;
+    }
+
+    /**
+     * PDV-F064 — as validações da sessão com a essência do cliente, antes de qualquer outra: mesa com
+     * cliente, o item é um pacote dele que ainda vale, o sabor é o do pacote, dentro da validade e do limite.
+     * Sessão de um sabor só: a mescla não tem de onde tirar o 2º.
+     */
+    private PurchasedEssenceItem requireCustomerPackage(Comanda comanda, AddSessionCommand command) {
+        PurchasedEssenceItem pacote = requireEssenciaCliente().requireUsable(comanda, command.pedidoItemId(),
+                command.essenciaSku(), command.usarAcimaDoLimite());
+        if (hasText(command.essenciaSku2())) {
+            throw new CustomerPackageInvalidException("A sessão com a essência do cliente tem um sabor só");
+        }
+        return pacote;
     }
 
     /**
@@ -1782,6 +1845,8 @@ public class ComandaService implements ComandaUseCase {
         }
         // PDV-F021 — sessão removida devolve os utensílios à casa.
         releaseSessionAssets(removidas);
+        // PDV-F064 — sessão com a essência do cliente removida: o uso do pacote deixa de contar.
+        reverseCustomerPackageUses(removidas);
         // PDV-C027 — rosh removido: o grupo dele se acerta como num recolhimento. Sem isto, removido
         // o último rosh ativo de uma sessão já recolhida, o vaso ficava preso até a mesa fechar.
         Long raizDoRosh = alvo.mode() == ConsumptionMode.ROSH_EXTRA ? alvo.linkedItemId() : null;
@@ -1815,9 +1880,23 @@ public class ComandaService implements ComandaUseCase {
         }
         Instant agora = Instant.now();
         Comanda desistida = comanda.withWithdrawnItem(alvo.id(), reason.trim(), username, agora);
+        // PDV-F064 — a desistência estorna o uso do pacote do cliente: a sessão não foi aproveitada.
+        reverseCustomerPackageUses(List.of(alvo));
         // Mesmo acerto do recolhimento: o vaso volta quando o grupo inteiro saiu do salão, e a fila anda.
         Long raiz = alvo.mode() == ConsumptionMode.SESSAO ? alvo.id() : alvo.linkedItemId();
         return comandaRepository.save(recalculatePromotions(settleSessionGroup(desistida, raiz, agora)));
+    }
+
+    /** PDV-F064 — estorna o uso do pacote do cliente das sessões {@code ESSENCIA_CLIENTE} entre as linhas. */
+    private void reverseCustomerPackageUses(List<ComandaItem> linhas) {
+        List<Long> ids = linhas.stream()
+                .filter(i -> i.id() != null && i.mode() == ConsumptionMode.SESSAO
+                        && i.effectiveModality() == SessionModality.ESSENCIA_CLIENTE)
+                .map(ComandaItem::id)
+                .toList();
+        if (!ids.isEmpty()) {
+            requireEssenciaCliente().reverseUses(ids);
+        }
     }
 
     @Override
@@ -2342,6 +2421,8 @@ public class ComandaService implements ComandaUseCase {
             undoStock(comandaId, item, comanda.warehouseCode(), "Cancelamento de comanda #" + comandaId, username);
         }
         releaseSessionAssets(comanda.items());
+        // PDV-F064 — mesa cancelada: os usos de pacote do cliente das sessões dela deixam de contar.
+        reverseCustomerPackageUses(comanda.items());
         Comanda cancelled = comandaRepository.save(comanda.cancelled(Instant.now()));
         comandaRepository.recordClosing(comandaId, username,
                 reason == null || reason.isBlank() ? null : reason.trim());

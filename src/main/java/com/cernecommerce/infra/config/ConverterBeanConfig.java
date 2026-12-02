@@ -160,8 +160,10 @@ class ConverterBeanConfig {
     }
 
     @Bean
-    ComandaDTOConverter comandaDTOConverter() {
-        return new ComandaDTOConverter();
+    ComandaDTOConverter comandaDTOConverter(
+            com.cernecommerce.core.ports.in.EssenciaClienteUseCase essenciaClienteUseCase) {
+        // PDV-F064 — o número do uso do pacote do cliente em cada sessão ESSENCIA_CLIENTE.
+        return new ComandaDTOConverter(essenciaClienteUseCase);
     }
 
     @Bean

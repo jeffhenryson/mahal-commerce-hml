@@ -516,7 +516,15 @@ public interface ComandaUseCase {
      */
     record RepeatSessionCommand(String essencia, boolean duplo, String essenciaRosh, Long tierIdRosh,
             boolean pagarNoFinal, String essenciaSku, String essenciaRoshSku, String essenciaSku2,
-            boolean carvaoCortesia, RepeatMode repeticao) {
+            boolean carvaoCortesia, RepeatMode repeticao, boolean usarAcimaDoLimite) {
+
+        /** Sem {@code usarAcimaDoLimite} (PDV-F064): o limite de usos do pacote do cliente vale. */
+        public RepeatSessionCommand(String essencia, boolean duplo, String essenciaRosh, Long tierIdRosh,
+                boolean pagarNoFinal, String essenciaSku, String essenciaRoshSku, String essenciaSku2,
+                boolean carvaoCortesia, RepeatMode repeticao) {
+            this(essencia, duplo, essenciaRosh, tierIdRosh, pagarNoFinal, essenciaSku, essenciaRoshSku, essenciaSku2,
+                    carvaoCortesia, repeticao, false);
+        }
 
         /** Sem {@code repeticao} (PDV-F061): na origem das modalidades novas, repete com as essências compradas. */
         public RepeatSessionCommand(String essencia, boolean duplo, String essenciaRosh, Long tierIdRosh,
@@ -571,7 +579,8 @@ public interface ComandaUseCase {
             List<Long> adicionalIds, boolean duplo, String essenciaRosh, Long tierIdRosh, boolean pagarNoFinal,
             String essenciaSku, String essenciaRoshSku, String essenciaSku2, String essenciaRoshSku2,
             ProporcaoMistura essenciaProporcao, boolean carvaoCortesia,
-            com.cernecommerce.core.domain.model.pdv.SessionModality modalidade, List<PackageChoice> pacotes) {
+            com.cernecommerce.core.domain.model.pdv.SessionModality modalidade, List<PackageChoice> pacotes,
+            Long pedidoItemId, boolean usarAcimaDoLimite) {
 
         public AddSessionCommand {
             adicionalIds = adicionalIds == null ? List.of() : List.copyOf(adicionalIds);
@@ -579,6 +588,17 @@ public interface ComandaUseCase {
             modalidade = modalidade == null ? com.cernecommerce.core.domain.model.pdv.SessionModality.PADRAO
                     : modalidade;
             pacotes = pacotes == null ? List.of() : List.copyOf(pacotes);
+        }
+
+        /** Sem o pacote do cliente (PDV-F064): toda modalidade menos {@code ESSENCIA_CLIENTE}. */
+        public AddSessionCommand(Long tierId, String essencia, boolean vasoGrande, Charcoal carvao,
+                List<Long> adicionalIds, boolean duplo, String essenciaRosh, Long tierIdRosh, boolean pagarNoFinal,
+                String essenciaSku, String essenciaRoshSku, String essenciaSku2, String essenciaRoshSku2,
+                ProporcaoMistura essenciaProporcao, boolean carvaoCortesia,
+                com.cernecommerce.core.domain.model.pdv.SessionModality modalidade, List<PackageChoice> pacotes) {
+            this(tierId, essencia, vasoGrande, carvao, adicionalIds, duplo, essenciaRosh, tierIdRosh, pagarNoFinal,
+                    essenciaSku, essenciaRoshSku, essenciaSku2, essenciaRoshSku2, essenciaProporcao, carvaoCortesia,
+                    modalidade, pacotes, null, false);
         }
 
         /** Sem pacotes (PDV-F061): só a sessão padrão o dispensa. */

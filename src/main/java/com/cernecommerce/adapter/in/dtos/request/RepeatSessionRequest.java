@@ -50,4 +50,9 @@ public class RepeatSessionRequest {
             + "repete na mesma modalidade e preço, sem pacote novo, com sabor entre os que o cliente já comprou "
             + "(400 SESSION_FLAVOR_NOT_IN_PACKAGES); PADRAO repete como sessão da casa, pela faixa e com a lata.")
     private com.cernecommerce.core.ports.in.ComandaUseCase.RepeatMode repeticao;
+
+    @Schema(description = "PDV-F064 — na origem ESSENCIA_CLIENTE, a repetição é um novo uso do mesmo pacote: o "
+            + "operador confirmou usar acima do limite. Sem ele, no limite: 409 CUSTOMER_PACKAGE_LIMIT.",
+            defaultValue = "false")
+    private boolean usarAcimaDoLimite;
 }

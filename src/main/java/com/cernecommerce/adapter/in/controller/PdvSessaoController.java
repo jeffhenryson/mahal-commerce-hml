@@ -118,10 +118,10 @@ public class PdvSessaoController {
                     + "com essenciaPendente=true, sem baixar estoque, e o sabor vem por PUT …/rosh-sabor.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Lançada, com a comanda atualizada"),
-            @ApiResponse(responseCode = "400", description = "Essência vazia (SESSION_ESSENCE_REQUIRED); sem faixa na essência nem tierId (SESSION_TIER_REQUIRED, PDV-F050); mescla com o mesmo sabor (SAME_FLAVOR_MIX) ou 2º sabor sem o 1º (SESSION_ESSENCE_SKU_REQUIRED, PDV-F051)", content = @Content),
+            @ApiResponse(responseCode = "400", description = "Essência vazia (SESSION_ESSENCE_REQUIRED); sem faixa na essência nem tierId (SESSION_TIER_REQUIRED, PDV-F050); mescla com o mesmo sabor (SAME_FLAVOR_MIX) ou 2º sabor sem o 1º (SESSION_ESSENCE_SKU_REQUIRED, PDV-F051); PDV-F064: mesa sem cliente (SESSION_CUSTOMER_REQUIRED), pacote do cliente inválido (CUSTOMER_PACKAGE_INVALID) ou vencido (CUSTOMER_PACKAGE_EXPIRED)", content = @Content),
             @ApiResponse(responseCode = "403", description = "DUPLO sem PDV_COMANDA_COURTESY (COURTESY_NOT_ALLOWED, PDV-C025): o 2º rosh do duplo é cortesia; pagarNoFinal sem PDV_SESSION_PAY_LATER (SESSION_PAY_LATER_NOT_ALLOWED, PDV-F034)", content = @Content),
             @ApiResponse(responseCode = "404", description = "Comanda, faixa (SESSION_TIER_NOT_FOUND) ou adicional (SESSION_ADDON_NOT_FOUND) não encontrado", content = @Content),
-            @ApiResponse(responseCode = "409", description = "Comanda não aberta, sem utensílio livre (SESSION_ASSET_UNAVAILABLE) ou vaso não configurado (SESSION_MENU_CONFLICT); PDV-F061: DUPLO fora de PADRAO (SESSION_MODALITY_DUPLO), essência sem a marca da modalidade (SESSION_ESSENCE_NOT_ALLOWED), sem pacote no Salão (SALAO_SEM_ESTOQUE); PDV-F062: promo sem lata aberta (SESSION_PROMO_REQUIRES_OPEN_PACKAGE) ou com essência fora da promo (SESSION_PROMO_EXCLUDED)", content = @Content)
+            @ApiResponse(responseCode = "409", description = "Comanda não aberta, sem utensílio livre (SESSION_ASSET_UNAVAILABLE) ou vaso não configurado (SESSION_MENU_CONFLICT); PDV-F061: DUPLO fora de PADRAO (SESSION_MODALITY_DUPLO), essência sem a marca da modalidade (SESSION_ESSENCE_NOT_ALLOWED), sem pacote no Salão (SALAO_SEM_ESTOQUE); PDV-F062: promo sem lata aberta (SESSION_PROMO_REQUIRES_OPEN_PACKAGE) ou com essência fora da promo (SESSION_PROMO_EXCLUDED); PDV-F064: pacote do cliente no limite de usos sem usarAcimaDoLimite (CUSTOMER_PACKAGE_LIMIT, com usos e limite)", content = @Content)
     })
     @PostMapping("/pdv/comandas/{id}/sessoes")
     @PreAuthorize("hasAuthority('PDV_COMANDA_MANAGE')")
@@ -143,11 +143,17 @@ public class PdvSessaoController {
                 request.getAdicionalIds(), request.isDuplo(), request.getEssenciaRosh(), request.getTierIdRosh(),
                 request.isPagarNoFinal(), request.getEssenciaSku(), request.getEssenciaRoshSku(),
                 request.getEssenciaSku2(), request.getEssenciaRoshSku2(), request.getProporcao(),
-                request.isCarvaoCortesia(), request.getModalidade(), packages(request.getPacotes())),
+                request.isCarvaoCortesia(), request.getModalidade(), packages(request.getPacotes()),
+                request.getPedidoItemId(), request.isUsarAcimaDoLimite()),
                 authentication.getName());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("comandaId", comandaId);
         putIfPresent(payload, "modalidade", request.getModalidade());
+        // PDV-F064 — o pacote do cliente e se o operador passou do limite de usos.
+        if (request.getModalidade() == SessionModality.ESSENCIA_CLIENTE) {
+            putIfPresent(payload, "pedidoItemId", request.getPedidoItemId());
+            payload.put("usarAcimaDoLimite", request.isUsarAcimaDoLimite());
+        }
         if (request.getPacotes() != null && !request.getPacotes().isEmpty()) {
             payload.put("pacotes", request.getPacotes().stream()
                     .map(p -> p.getSku() + "×" + p.getQuantidade()).toList());
@@ -190,7 +196,7 @@ public class PdvSessaoController {
                 new ComandaUseCase.RepeatSessionCommand(request.getEssencia(), request.isDuplo(),
                         request.getEssenciaRosh(), request.getTierIdRosh(), request.isPagarNoFinal(),
                         request.getEssenciaSku(), request.getEssenciaRoshSku(), request.getEssenciaSku2(),
-                        request.isCarvaoCortesia(), request.getRepeticao()),
+                        request.isCarvaoCortesia(), request.getRepeticao(), request.isUsarAcimaDoLimite()),
                 authentication.getName());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("comandaId", comandaId);
@@ -545,9 +551,14 @@ public class PdvSessaoController {
         // PDV-F062 — idem para o preço da promo de essência.
         BigDecimal promoEssencia = request.getPromoEssenciaPreco() != null ? request.getPromoEssenciaPreco()
                 : atual.promoEssenciaPreco();
+        // PDV-F064 — idem para a essência do cliente. A validade aceita null explícito (sem validade).
+        BigDecimal essenciaCliente = request.getEssenciaClienteDesconto() != null
+                ? request.getEssenciaClienteDesconto() : atual.essenciaClienteDesconto();
+        Integer validadeDias = request.isEssenciaClienteValidadeDiasInformada()
+                ? request.getEssenciaClienteValidadeDias() : atual.essenciaClienteValidadeDias();
         SessionSettings saved = sessionMenuUseCase.updateSettings(new SessionSettings(request.getVasoPadraoCodigo(),
                 request.getVasoGrandeCodigo(), request.getUpgradeVasoGrandePreco(), request.getDiasDuploRosh(), jumbo,
-                itensPessoais, compraEssencia, promoEssencia));
+                itensPessoais, compraEssencia, promoEssencia, essenciaCliente, validadeDias));
         audit(authentication, menuPayload("config", saved));
         return ResponseEntity.ok(SessionSettingsResponseDTO.of(saved));
     }
@@ -592,6 +603,8 @@ public class PdvSessaoController {
             putIfPresent(p, "itensPessoaisPreco", c.itensPessoaisPreco());
             putIfPresent(p, "compraEssenciaDesconto", c.compraEssenciaDesconto());
             putIfPresent(p, "promoEssenciaPreco", c.promoEssenciaPreco());
+            putIfPresent(p, "essenciaClienteDesconto", c.essenciaClienteDesconto());
+            putIfPresent(p, "essenciaClienteValidadeDias", c.essenciaClienteValidadeDias());
             putIfPresent(p, "diasDuploRosh", c.diasDuploRosh() == null ? null
                     : c.diasDuploRosh().stream().map(Enum::name).sorted().toList());
         }
