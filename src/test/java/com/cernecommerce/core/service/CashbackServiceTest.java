@@ -497,6 +497,74 @@ class CashbackServiceTest {
                 Instant.now(), CustomerStage.NOVO_LEAD);
     }
 
+    // ── PDV UX parte 4 — troca de cliente do pedido ─────────────────────────────────────────
+
+    private static CashbackEntry activeEarning(Long id, Long customerId) {
+        Instant paidAt = Instant.parse("2026-07-29T12:00:00Z");
+        return CashbackEntry.of(id, customerId, 1L, 9L, CashbackEntryType.EARNED, new BigDecimal("10.00"),
+                paidAt.plus(7, ChronoUnit.DAYS), paidAt.plus(187, ChronoUnit.DAYS), null, paidAt);
+    }
+
+    @Test
+    void transferEarningsForOrder_estornaDoAnteriorECreditaNoNovo() {
+        Order order = orderWithCustomer(42L);
+        when(cashbackEntryRepository.findEarnedByOrderId(1L)).thenReturn(List.of(activeEarning(50L, 42L)));
+        when(cashbackEntryRepository.sumConsumedByEarnedIds(List.of(50L))).thenReturn(Map.of());
+        when(customerRepository.findById(77L)).thenReturn(Optional.of(officialCustomer()));
+        when(systemConfigPort.getInt("cashback.carencia.dias", 7)).thenReturn(7);
+        when(systemConfigPort.getInt("cashback.expiracao.dias", 180)).thenReturn(180);
+
+        cashbackService.transferEarningsForOrder(order, 77L, List.of());
+
+        ArgumentCaptor<CashbackEntry> captor = ArgumentCaptor.forClass(CashbackEntry.class);
+        verify(cashbackEntryRepository, times(2)).save(captor.capture());
+        CashbackEntry reversed = captor.getAllValues().get(0);
+        CashbackEntry earned = captor.getAllValues().get(1);
+        assertThat(reversed.type()).isEqualTo(CashbackEntryType.REVERSED);
+        assertThat(reversed.customerId()).isEqualTo(42L);
+        assertThat(earned.type()).isEqualTo(CashbackEntryType.EARNED);
+        assertThat(earned.customerId()).isEqualTo(77L);
+        assertThat(earned.amount()).isEqualByComparingTo("10.00");
+        assertThat(earned.availableAt()).isEqualTo(order.paidAt().plus(7, ChronoUnit.DAYS));
+    }
+
+    @Test
+    void transferEarningsForOrder_ganhoJaUsado_recusaSemAlterar() {
+        Order order = orderWithCustomer(42L);
+        when(cashbackEntryRepository.findEarnedByOrderId(1L)).thenReturn(List.of(activeEarning(50L, 42L)));
+        when(cashbackEntryRepository.sumConsumedByEarnedIds(List.of(50L)))
+                .thenReturn(Map.of(50L, new BigDecimal("3.00")));
+
+        assertThatThrownBy(() -> cashbackService.transferEarningsForOrder(order, 77L, List.of()))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException.class);
+        verify(cashbackEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void transferEarningsForOrder_novoClienteSemCpf_soEstorna() {
+        Order order = orderWithCustomer(42L);
+        when(cashbackEntryRepository.findEarnedByOrderId(1L)).thenReturn(List.of(activeEarning(50L, 42L)));
+        when(cashbackEntryRepository.sumConsumedByEarnedIds(List.of(50L))).thenReturn(Map.of());
+        when(customerRepository.findById(77L)).thenReturn(Optional.of(lightCustomer()));
+
+        cashbackService.transferEarningsForOrder(order, 77L, List.of());
+
+        verify(cashbackEntryRepository, times(1)).save(argThat(e -> e.type() == CashbackEntryType.REVERSED));
+    }
+
+    @Test
+    void transferEarningsForOrder_itemExcluido_naoCredita() {
+        Order order = orderWithCustomer(null);
+        when(cashbackEntryRepository.findEarnedByOrderId(1L)).thenReturn(List.of());
+        when(customerRepository.findById(77L)).thenReturn(Optional.of(officialCustomer()));
+        when(systemConfigPort.getInt("cashback.carencia.dias", 7)).thenReturn(7);
+        when(systemConfigPort.getInt("cashback.expiracao.dias", 180)).thenReturn(180);
+
+        cashbackService.transferEarningsForOrder(order, 77L, List.of(9L));
+
+        verify(cashbackEntryRepository, never()).save(any());
+    }
+
     private static Order orderWithCustomer(Long customerId) {
         OrderItem item = OrderItem.of(9L, "CARV-001", BigDecimal.ONE, new BigDecimal("100.00"),
                 new BigDecimal("80.00"), BigDecimal.ZERO, new BigDecimal("10.0"));

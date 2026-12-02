@@ -1034,6 +1034,20 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.CONFLICT, ex.getMessage(), "CASH_REFUND_REQUIRES_OPEN_SESSION", req);
     }
 
+    /** PDV UX parte 4 — o pedido não aceita vincular/trocar o cliente. */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException.class)
+    public ResponseEntity<ApiError> handleOrderNotEligible(
+            com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "ORDER_NOT_ELIGIBLE", req);
+    }
+
+    /** PDV UX parte 4 — o cliente anterior já resgatou o cashback do pedido que mudaria de dono. */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException.class)
+    public ResponseEntity<ApiError> handleCashbackAlreadyUsed(
+            com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "CASHBACK_ALREADY_USED", req);
+    }
+
     @ExceptionHandler(OrderNotExchangeableException.class)
     public ResponseEntity<ApiError> handleOrderNotExchangeable(OrderNotExchangeableException ex, HttpServletRequest req) {
         return error(HttpStatus.CONFLICT, ex.getMessage(), "ORDER_NOT_EXCHANGEABLE", req);

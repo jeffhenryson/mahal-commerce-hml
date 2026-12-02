@@ -34,6 +34,13 @@ public class OrderAdminResponseDTO {
             + "não tiver cliente vinculado (venda anônima de balcão).")
     private String customerName;
 
+    @Schema(description = "PDV UX parte 4 — quando o cliente foi vinculado ou trocado depois da venda "
+            + "(PATCH /orders/{id}/customer). Nulo se nunca foi. Só no detalhe do pedido.")
+    private java.time.Instant customerLinkedAt;
+
+    @Schema(description = "PDV UX parte 4 — quem vinculou ou trocou o cliente (username). Só no detalhe.")
+    private String customerLinkedBy;
+
     @Schema(description = "Caixa que liquidou o pedido. Presente em toda venda de balcão e também "
             + "em pedido do app pago na loja.")
     private Long sessionId;

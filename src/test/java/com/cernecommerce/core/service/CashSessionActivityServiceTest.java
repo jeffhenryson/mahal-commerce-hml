@@ -6,6 +6,7 @@ import com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionNotOwnedEx
 import com.cernecommerce.core.domain.model.pdv.CashRegisterSession;
 import com.cernecommerce.core.domain.model.pdv.CashSessionActivity;
 import com.cernecommerce.core.domain.model.pdv.CashSessionActivityType;
+import com.cernecommerce.core.ports.in.CashSessionActivityUseCase;
 import com.cernecommerce.core.ports.out.pdv.CashRegisterRepository;
 import com.cernecommerce.core.ports.out.pdv.CashSessionActivityRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -101,6 +102,52 @@ class CashSessionActivityServiceTest {
 
         assertThatThrownBy(() -> service.register(1L, CashSessionActivityType.OUTRO, longa, "caixa1", false))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void register_fechamentoCaixa_aceitaSessaoFechada() {
+        when(cashRegisterRepository.findById(1L)).thenReturn(Optional.of(session(CashRegisterSession.Status.CLOSED)));
+        when(activityRepository.findFirstBySessionIdAndType(1L, CashSessionActivityType.FECHAMENTO_CAIXA))
+                .thenReturn(Optional.empty());
+        when(activityRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        CashSessionActivityUseCase.Registration result = service.registerOnce(1L, CashSessionActivityType.FECHAMENTO_CAIXA,
+                "Fechamento do caixa: venda em andamento de R$ 35,87 (1 item) descartada", "caixa1", false);
+
+        assertThat(result.created()).isTrue();
+        assertThat(result.activity().type()).isEqualTo(CashSessionActivityType.FECHAMENTO_CAIXA);
+        verify(cashRegisterRepository).lockForUpdate(1L);
+    }
+
+    @Test
+    void register_fechamentoCaixaRepetido_devolveOExistente() {
+        when(cashRegisterRepository.findById(1L)).thenReturn(Optional.of(session(CashRegisterSession.Status.CLOSED)));
+        CashSessionActivity existing = CashSessionActivity.of(7L, 1L, CashSessionActivityType.FECHAMENTO_CAIXA,
+                "Fechamento do caixa: mantida", "caixa1", Instant.now());
+        when(activityRepository.findFirstBySessionIdAndType(1L, CashSessionActivityType.FECHAMENTO_CAIXA))
+                .thenReturn(Optional.of(existing));
+
+        CashSessionActivityUseCase.Registration result = service.registerOnce(1L, CashSessionActivityType.FECHAMENTO_CAIXA,
+                "Fechamento do caixa: mantida", "caixa1", false);
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.activity()).isEqualTo(existing);
+        verify(activityRepository, never()).save(any());
+    }
+
+    @Test
+    void register_fechamentoCaixaSemNota_recusa() {
+        assertThatThrownBy(() -> service.register(1L, CashSessionActivityType.FECHAMENTO_CAIXA, null, "caixa1", false))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(cashRegisterRepository, never()).lockForUpdate(any());
+    }
+
+    @Test
+    void register_fechamentoCaixaDeOutroOperador_recusaSemCloseAny() {
+        when(cashRegisterRepository.findById(1L)).thenReturn(Optional.of(session(CashRegisterSession.Status.CLOSED)));
+
+        assertThatThrownBy(() -> service.register(1L, CashSessionActivityType.FECHAMENTO_CAIXA, "Fechamento do caixa: x",
+                "outro", false)).isInstanceOf(CashRegisterSessionNotOwnedException.class);
     }
 
     @Test

@@ -76,6 +76,8 @@ class OrderServiceTest {
     @Mock com.cernecommerce.core.ports.in.ReceivableUseCase receivableUseCase;
     @Mock com.cernecommerce.core.ports.out.pedido.OrderItemRefundRepository itemRefundRepository;
     @Mock com.cernecommerce.core.ports.out.pedido.OrderItemExchangeRepository itemExchangeRepository;
+    @Mock com.cernecommerce.core.ports.out.crm.CustomerRepository customerRepository;
+    @Mock com.cernecommerce.core.ports.out.pedido.OrderCustomerLinkRepository customerLinkRepository;
 
     OrderService orderService;
 
@@ -83,7 +85,7 @@ class OrderServiceTest {
     void setUp() {
         orderService = new OrderService(orderRepository, estoqueUseCase, orderPaymentRepository, cashbackUseCase,
                 cashRegisterRepository, correctionRepository, receivableUseCase, itemRefundRepository,
-                itemExchangeRepository);
+                itemExchangeRepository, customerRepository, customerLinkRepository);
         // PED-C011 — reembolso e correção leem travado; nos testes de unidade a leitura travada é a
         // mesma do findById que cada teste já prepara.
         org.mockito.Mockito.lenient().when(orderRepository.findByIdForUpdate(any()))
@@ -1188,5 +1190,366 @@ class OrderServiceTest {
 
         assertThat(delta.money()).isEqualByComparingTo("30.00");
         assertThat(delta.items()).containsExactly(novo);
+    }
+
+    // ── PDV UX parte 4 — vincular / trocar o cliente do pedido ─────────────────────────────────
+
+    private void givenCustomer(Long id) {
+        org.mockito.Mockito.lenient().when(customerRepository.findById(id))
+                .thenReturn(Optional.of(mock(com.cernecommerce.core.domain.model.crm.Customer.class)));
+    }
+
+    private void givenLinkable(Order order) {
+        when(orderRepository.findById(order.id())).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        org.mockito.Mockito.lenient().when(customerLinkRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    private static Order withId(Order o, Long id, Long customerId) {
+        return Order.of(id, o.orderNumber(), o.channel(), o.status(), customerId, o.sessionId(),
+                o.warehouseCode(), o.items(), o.grossAmount(), o.discountAmount(), o.cashbackRedeemed(),
+                o.netAmount(), o.changeAmount(), o.cancelReason(), o.createdAt(), o.paidAt(), o.concludedAt(),
+                o.cancelledAt(), o.refundedAt(), 0L);
+    }
+
+    @Test
+    void linkCustomer_vendaAnonimaPaga_transfereCashbackEGravaHistorico() {
+        Order order = withId(concludedWithIds(), 5L, null);
+        givenLinkable(order);
+        givenCustomer(123L);
+
+        OrderUseCase.CustomerLinkResult result = orderService.linkCustomer(5L, 123L, "caixa1");
+
+        assertThat(result.order().customerId()).isEqualTo(123L);
+        assertThat(result.link().fromCustomerId()).isNull();
+        assertThat(result.link().toCustomerId()).isEqualTo(123L);
+        assertThat(result.link().username()).isEqualTo("caixa1");
+        verify(cashbackUseCase).transferEarningsForOrder(eq(order), eq(123L), argThat(c -> c.isEmpty()));
+    }
+
+    @Test
+    void linkCustomer_itemZeradoPorEstorno_ficaForaDoCashback() {
+        Order order = withId(concludedWithIds(), 5L, 7L);
+        givenLinkable(order);
+        givenCustomer(123L);
+        when(itemRefundRepository.sumQuantityByOrderItem(5L)).thenReturn(Map.of(11L, new BigDecimal("2.000")));
+
+        orderService.linkCustomer(5L, 123L, "caixa1");
+
+        verify(cashbackUseCase).transferEarningsForOrder(eq(order), eq(123L),
+                argThat(c -> c.size() == 1 && c.contains(11L)));
+    }
+
+    @Test
+    void linkCustomer_mesmoCliente_naoMudaNada() {
+        Order order = withId(concludedWithIds(), 5L, 123L);
+        givenLinkable(order);
+        givenCustomer(123L);
+
+        OrderUseCase.CustomerLinkResult result = orderService.linkCustomer(5L, 123L, "caixa1");
+
+        assertThat(result.link()).isNull();
+        verify(orderRepository, never()).save(any());
+        verifyNoInteractions(cashbackUseCase);
+    }
+
+    @Test
+    void linkCustomer_pedidoReembolsado_recusa() {
+        Order order = withId(concludedWithIds().refunded("devolução", NOW), 5L, null);
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() -> orderService.linkCustomer(5L, 123L, "caixa1"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException.class);
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void linkCustomer_pedidoComMarcado_recusa() {
+        Order order = withId(concludedWithIds(), 5L, 7L);
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+        givenCustomer(123L);
+        OrderPayment marcado = mock(OrderPayment.class);
+        when(marcado.method()).thenReturn(PaymentMethod.MARCADO);
+        when(orderPaymentRepository.findByOrderId(5L)).thenReturn(List.of(marcado));
+
+        assertThatThrownBy(() -> orderService.linkCustomer(5L, 123L, "caixa1"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException.class);
+        verifyNoInteractions(cashbackUseCase);
+    }
+
+    @Test
+    void linkCustomer_clienteInexistente_404() {
+        Order order = withId(concludedWithIds(), 5L, null);
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+        when(customerRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> orderService.linkCustomer(5L, 999L, "caixa1"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException.class);
+    }
+
+    @Test
+    void linkCustomer_pedidoNaoPago_soTrocaODono() {
+        Order order = withId(pendingMarketplace(), 5L, 42L);
+        givenLinkable(order);
+        givenCustomer(123L);
+
+        OrderUseCase.CustomerLinkResult result = orderService.linkCustomer(5L, 123L, "atendente");
+
+        assertThat(result.order().customerId()).isEqualTo(123L);
+        assertThat(result.link().fromCustomerId()).isEqualTo(42L);
+        verifyNoInteractions(cashbackUseCase);
+    }
+
+    // ── PDV UX parte 4 — refundMethod e prévia ───────────────────────────────────────────────
+
+    private static OrderPayment pixInfinity(String amount) {
+        return OrderPayment.captured(1L, PaymentMethod.PIX, new BigDecimal(amount), null,
+                com.cernecommerce.core.domain.model.pagamento.PaymentChannel.MAQUININHA,
+                com.cernecommerce.core.domain.model.pagamento.PaymentProvider.INFINITYPAY);
+    }
+
+    private static OrderUseCase.RefundCommand partialInCash(OrderUseCase.RefundItemCommand... items) {
+        return new OrderUseCase.RefundCommand("devolução", true, List.of(), List.of(items),
+                com.cernecommerce.core.domain.model.pedido.RefundMethod.DINHEIRO);
+    }
+
+    @Test
+    void refund_emDinheiro_pagoEmPix_saiDaGavetaEGuardaAFormaDeOrigem() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(pixInfinity("40.00")));
+
+        orderService.refundOrder(1L, partialInCash(refundItem("ISQ-020", "2", RefundDestination.RESTOCK)),
+                "gerente", false);
+
+        ArgumentCaptor<OrderPayment> payment = ArgumentCaptor.forClass(OrderPayment.class);
+        verify(orderPaymentRepository).save(payment.capture());
+        assertThat(payment.getValue().status()).isEqualTo(PaymentStatus.REFUNDED);
+        assertThat(payment.getValue().method()).isEqualTo(PaymentMethod.DINHEIRO);
+        assertThat(payment.getValue().refundedFromMethod()).isEqualTo(PaymentMethod.PIX);
+        assertThat(payment.getValue().provider()).isNull();
+        assertThat(payment.getValue().refundSessionId()).isEqualTo(9L);
+        assertThat(payment.getValue().amount()).isEqualByComparingTo("10.00");
+    }
+
+    @Test
+    void refund_emDinheiro_semCaixaAberto_recusaMesmoPagoEmPix() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(pixInfinity("40.00")));
+
+        assertThatThrownBy(() -> orderService.refundOrder(1L,
+                partialInCash(refundItem("ISQ-020", "2", RefundDestination.RESTOCK)), "semcaixa", false))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.pedido.CashRefundRequiresOpenSessionException.class);
+        verify(orderPaymentRepository, never()).save(any());
+    }
+
+    @Test
+    void refund_pixJaDevolvidoEmDinheiro_contaNaFormaDeOrigem() {
+        Order order = concludedWithIds();
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        OrderPayment pix = pixInfinity("40.00");
+        OrderPayment earlier = OrderPayment.refundedInCash(pix, new BigDecimal("10.00"), 9L);
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(pix, earlier));
+
+        orderService.refundOrder(1L, new OrderUseCase.RefundCommand("devolução", true, List.of(), List.of()),
+                "gerente", false);
+
+        // Restam R$ 30 de PIX: os R$ 10 devolvidos em dinheiro saíram do PIX, não do dinheiro.
+        ArgumentCaptor<OrderPayment> payment = ArgumentCaptor.forClass(OrderPayment.class);
+        verify(orderPaymentRepository).save(payment.capture());
+        assertThat(payment.getValue().method()).isEqualTo(PaymentMethod.PIX);
+        assertThat(payment.getValue().amount()).isEqualByComparingTo("30.00");
+    }
+
+    @Test
+    void previewRefund_naoGravaNada_eMostraAOperadora() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(pixInfinity("40.00")));
+        when(cashbackUseCase.previewReversal(any(), any())).thenReturn(new BigDecimal("0.30"));
+
+        OrderUseCase.OperationPreview preview = orderService.previewRefund(1L,
+                partial(refundItem("ISQ-020", "2", RefundDestination.RESTOCK)), "gerente", false);
+
+        assertThat(preview.itemsAmount()).isEqualByComparingTo("10.00");
+        assertThat(preview.amountToCustomer()).isEqualByComparingTo("10.00");
+        assertThat(preview.cashbackReversed()).isEqualByComparingTo("0.30");
+        assertThat(preview.allocations()).extracting(OrderUseCase.PreviewAllocation::method,
+                OrderUseCase.PreviewAllocation::destination)
+                .containsExactly(tuple(PaymentMethod.PIX, "INFINITYPAY"));
+        assertThat(preview.sessionId()).isEqualTo(9L);
+        assertThat(preview.drawerDelta()).isEqualByComparingTo("0");
+        verify(orderPaymentRepository, never()).save(any());
+        verify(itemRefundRepository, never()).saveAll(any());
+        verify(cashRegisterRepository, never()).lockForShare(any());
+        verify(estoqueUseCase, never()).adjustStock(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(cashbackUseCase).previewReversal(any(), eq(List.of(11L)));
+    }
+
+    @Test
+    void previewRefund_emDinheiro_tiraDaGaveta() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(pixInfinity("40.00")));
+        when(cashbackUseCase.previewReversal(any(), any())).thenReturn(BigDecimal.ZERO);
+
+        OrderUseCase.OperationPreview preview = orderService.previewRefund(1L,
+                partialInCash(refundItem("ISQ-020", "2", RefundDestination.RESTOCK)), "gerente", false);
+
+        assertThat(preview.allocations()).extracting(OrderUseCase.PreviewAllocation::method,
+                OrderUseCase.PreviewAllocation::destination)
+                .containsExactly(tuple(PaymentMethod.DINHEIRO, "GAVETA"));
+        assertThat(preview.drawerDelta()).isEqualByComparingTo("-10.00");
+    }
+
+    @Test
+    void previewExchange_semSaldoDoNovoSku_recusaComoATroca() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(estoqueUseCase.resolveSaleInfo("SEDA-015")).thenReturn(new EstoqueUseCase.CatalogSaleInfo("Novo",
+                Pricing.of(new BigDecimal("3.00"), null, new BigDecimal("10.00"))));
+        when(estoqueUseCase.getStockBalance("SEDA-015", "LOJA-01")).thenReturn(
+                com.cernecommerce.core.domain.model.estoque.StockBalance.zero("SEDA-015", 1L));
+
+        assertThatThrownBy(() -> orderService.previewExchange(1L,
+                exchange("SEDA-001", "1", RefundDestination.RESTOCK, "SEDA-015", "1", null), "gerente"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.InsufficientStockException.class);
+        verify(estoqueUseCase, never()).adjustStock(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void previewExchange_trocaMaisCara_clientePagaADiferencaNaGaveta() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(concludedWithIds()));
+        when(estoqueUseCase.resolveSaleInfo("SEDA-015")).thenReturn(new EstoqueUseCase.CatalogSaleInfo("Novo",
+                Pricing.of(new BigDecimal("3.00"), null, new BigDecimal("16.00"))));
+        when(estoqueUseCase.getStockBalance("SEDA-015", "LOJA-01")).thenReturn(
+                com.cernecommerce.core.domain.model.estoque.StockBalance.derived("SEDA-015", 1L, new BigDecimal("5")));
+        when(cashbackUseCase.previewReversal(any(), any())).thenReturn(BigDecimal.ZERO);
+
+        OrderUseCase.OperationPreview preview = orderService.previewExchange(1L,
+                exchange("SEDA-001", "1", RefundDestination.RESTOCK, "SEDA-015", "1", PaymentMethod.DINHEIRO),
+                "gerente");
+
+        assertThat(preview.itemsAmount()).isEqualByComparingTo("10.00");
+        assertThat(preview.newItemsAmount()).isEqualByComparingTo("16.00");
+        assertThat(preview.amountFromCustomer()).isEqualByComparingTo("6.00");
+        assertThat(preview.amountToCustomer()).isEqualByComparingTo("0");
+        assertThat(preview.drawerDelta()).isEqualByComparingTo("6.00");
+        verify(orderPaymentRepository, never()).save(any());
+    }
+
+    // ── F-01 — o estorno devolve o líquido do troco, não o valor entregue ─────────────────────
+
+    /** O caso do 000003949: 2 essências a R$ 6,10 = R$ 12,20, pagas com R$ 20,00 — troco R$ 7,80. */
+    private static Order soldWithChange() {
+        List<OrderItem> items = List.of(OrderItem.of(10L, "ESS-001", new BigDecimal("2.000"),
+                new BigDecimal("6.10"), new BigDecimal("3.00"), BigDecimal.ZERO, null, "Essência"));
+        return Order.openBalcao(1L, "LOJA-01", null, items).concluded("000003949", new BigDecimal("7.80"), NOW);
+    }
+
+    private static OrderPayment cash20() {
+        return OrderPayment.captured(1L, PaymentMethod.DINHEIRO, new BigDecimal("20.00"), null);
+    }
+
+    private static OrderUseCase.RefundCommand total() {
+        return new OrderUseCase.RefundCommand("devolução", true, List.of(), List.of());
+    }
+
+    private List<OrderPayment> savedPayments(int times) {
+        ArgumentCaptor<OrderPayment> payments = ArgumentCaptor.forClass(OrderPayment.class);
+        verify(orderPaymentRepository, times(times)).save(payments.capture());
+        return payments.getAllValues();
+    }
+
+    @Test
+    void refundTotal_comTroco_devolveOValorDaVendaNaoOEntregue() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(soldWithChange()));
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash20()));
+
+        orderService.refundOrder(1L, total(), "gerente", false);
+
+        assertThat(savedPayments(1)).singleElement().satisfies(p -> {
+            assertThat(p.status()).isEqualTo(PaymentStatus.REFUNDED);
+            assertThat(p.method()).isEqualTo(PaymentMethod.DINHEIRO);
+            assertThat(p.amount()).isEqualByComparingTo("12.20");
+        });
+    }
+
+    @Test
+    void refundParcial_comTroco_devolveSoOItem() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(soldWithChange()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash20()));
+
+        orderService.refundOrder(1L, partial(refundItem("ESS-001", "1", RefundDestination.RESTOCK)), "gerente",
+                false);
+
+        assertThat(savedPayments(1)).singleElement()
+                .satisfies(p -> assertThat(p.amount()).isEqualByComparingTo("6.10"));
+    }
+
+    @Test
+    void refundParcialDepoisTotal_comTroco_somaOValorDaVenda() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(soldWithChange()));
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        OrderPayment cash = cash20();
+        OrderPayment earlier = OrderPayment.refunded(cash, new BigDecimal("6.10"), 9L);
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash, earlier));
+        when(itemRefundRepository.sumQuantityByOrderItem(1L)).thenReturn(Map.of(10L, BigDecimal.ONE));
+
+        orderService.refundOrder(1L, total(), "gerente", false);
+
+        // 6,10 antes + 6,10 agora = 12,20: o último não leva o troco junto.
+        assertThat(savedPayments(1)).singleElement()
+                .satisfies(p -> assertThat(p.amount()).isEqualByComparingTo("6.10"));
+    }
+
+    @Test
+    void refundParcial_misto_rateiaPeloLiquidoDoTroco() {
+        // Itens 40: dinheiro 25 com troco 5 (líquido 20) + crédito 20. Rateio 20/20, não 25/20.
+        when(orderRepository.findById(1L))
+                .thenReturn(Optional.of(concludedWithIds().withChangeAmount(new BigDecimal("5.00"))));
+        OrderPayment cash = OrderPayment.captured(1L, PaymentMethod.DINHEIRO, new BigDecimal("25.00"), null);
+        OrderPayment credit = OrderPayment.captured(1L, PaymentMethod.CREDITO, new BigDecimal("20.00"), null);
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash, credit));
+
+        orderService.refundOrder(1L, partial(refundItem("SEDA-001", "2", RefundDestination.RESTOCK)), "gerente",
+                false);
+
+        assertThat(savedPayments(2))
+                .extracting(OrderPayment::method, OrderPayment::amount)
+                .containsExactlyInAnyOrder(
+                        tuple(PaymentMethod.DINHEIRO, new BigDecimal("10.00")),
+                        tuple(PaymentMethod.CREDITO, new BigDecimal("10.00")));
+    }
+
+    @Test
+    void previewRefund_comTroco_mostraOValorDaVendaETiraIssoDaGaveta() {
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(soldWithChange()));
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash20()));
+        when(cashbackUseCase.previewReversal(any(), any())).thenReturn(BigDecimal.ZERO);
+
+        OrderUseCase.OperationPreview preview = orderService.previewRefund(1L, total(), "gerente", false);
+
+        assertThat(preview.itemsAmount()).isEqualByComparingTo("12.20");
+        assertThat(preview.amountToCustomer()).isEqualByComparingTo("12.20");
+        assertThat(preview.drawerDelta()).isEqualByComparingTo("-12.20");
+        verify(orderPaymentRepository, never()).save(any());
+    }
+
+    /** PED-C009 com troco: o dinheiro líquido já todo devolvido não exige caixa para estornar o PIX. */
+    @Test
+    void refund_dinheiroLiquidoJaDevolvido_semCaixaAberto_estornaOPix() {
+        when(orderRepository.findById(1L))
+                .thenReturn(Optional.of(concludedWithIds().withChangeAmount(new BigDecimal("5.00"))));
+        OrderPayment cash = OrderPayment.captured(1L, PaymentMethod.DINHEIRO, new BigDecimal("20.00"), null);
+        OrderPayment pix = OrderPayment.captured(1L, PaymentMethod.PIX, new BigDecimal("25.00"), null);
+        OrderPayment earlier = OrderPayment.refunded(cash, new BigDecimal("15.00"), 9L);
+        when(orderPaymentRepository.findByOrderId(1L)).thenReturn(List.of(cash, pix, earlier));
+
+        orderService.refundOrder(1L, partial(refundItem("ISQ-020", "1", RefundDestination.RESTOCK)), "admin", false);
+
+        assertThat(savedPayments(1)).singleElement().satisfies(p -> {
+            assertThat(p.method()).isEqualTo(PaymentMethod.PIX);
+            assertThat(p.amount()).isEqualByComparingTo("5.00");
+            assertThat(p.refundSessionId()).isNull();
+        });
     }
 }

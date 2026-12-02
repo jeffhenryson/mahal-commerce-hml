@@ -54,23 +54,34 @@ public class PdvSessionActivityController {
 
     @Operation(summary = "Anota uma atividade na sessão de caixa (PDV-F047)",
             description = "Só com a sessão aberta e do próprio operador; com PDV_SESSION_CLOSE_ANY, em qualquer "
-                    + "sessão. OUTRO exige note; note tem até 280 caracteres. O username vem do token.")
+                    + "sessão. OUTRO e FECHAMENTO_CAIXA exigem note; note tem até 280 caracteres. O username vem "
+                    + "do token. FECHAMENTO_CAIXA (a decisão sobre a venda em andamento ao fechar) também vale "
+                    + "com a sessão já fechada e é uma por sessão: repetir devolve a existente com 200.")
     @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "FECHAMENTO_CAIXA já anotado nesta sessão: a existente",
+                    content = @Content(schema = @Schema(implementation = CashSessionActivityResponseDTO.class))),
             @ApiResponse(responseCode = "201", description = "Anotada",
                     content = @Content(schema = @Schema(implementation = CashSessionActivityResponseDTO.class))),
-            @ApiResponse(responseCode = "400", description = "OUTRO sem note, ou note longa demais", content = @Content),
+            @ApiResponse(responseCode = "400", description = "OUTRO/FECHAMENTO_CAIXA sem note, ou note longa demais",
+                    content = @Content),
             @ApiResponse(responseCode = "403", description = "SESSION_NOT_OWNED — sessão de outro operador",
                     content = @Content),
             @ApiResponse(responseCode = "404", description = "Sessão não encontrada", content = @Content),
-            @ApiResponse(responseCode = "409", description = "CASH_REGISTER_SESSION_CLOSED — sessão fechada",
+            @ApiResponse(responseCode = "409", description = "CASH_REGISTER_SESSION_CLOSED — sessão fechada (exceto FECHAMENTO_CAIXA)",
                     content = @Content)
     })
     @PostMapping
     @PreAuthorize("hasAuthority('PDV_SALE_MANAGE')")
     public ResponseEntity<CashSessionActivityResponseDTO> register(@PathVariable("id") Long sessionId,
             @Valid @RequestBody CashSessionActivityRequest request, Authentication authentication) {
-        CashSessionActivity activity = activityUseCase.register(sessionId, request.getType(), request.getNote(),
-                authentication.getName(), AuthUtils.hasAuthority(authentication, CLOSE_ANY_AUTHORITY));
+        CashSessionActivityUseCase.Registration registration = activityUseCase.registerOnce(sessionId, request.getType(),
+                request.getNote(), authentication.getName(),
+                AuthUtils.hasAuthority(authentication, CLOSE_ANY_AUTHORITY));
+        CashSessionActivity activity = registration.activity();
+        if (!registration.created()) {
+            // FECHAMENTO_CAIXA repetido: devolve o que já existe, sem auditar de novo.
+            return ResponseEntity.ok(CashSessionActivityResponseDTO.from(activity));
+        }
         Map<String, Object> details = new HashMap<>();
         details.put("sessionId", sessionId);
         details.put("activityId", activity.id());

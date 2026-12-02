@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
+import com.cernecommerce.core.domain.model.pedido.RefundMethod;
 
 import java.util.List;
 
@@ -33,4 +34,9 @@ public class OrderRefundRequest {
             + "estornado. Preenchido = só essas unidades: o pedido continua PAGO/CONCLUIDO até a última sair, "
             + "quando vira REEMBOLSADO.")
     private List<RefundItemRequest> items;
+
+    @Schema(description = "PDV UX parte 4 — como devolver. ORIGINAL (padrão): rateado pelas formas do pedido. "
+            + "DINHEIRO: tudo pela gaveta do caixa aberto de quem estorna (409 CASH_REFUND_REQUIRES_OPEN_SESSION "
+            + "sem caixa); a parte marcada continua abatendo o marcado.", example = "ORIGINAL")
+    private RefundMethod refundMethod;
 }

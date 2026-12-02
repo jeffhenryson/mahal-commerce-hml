@@ -20,8 +20,8 @@ public record CashSessionActivity(Long id, Long sessionId, CashSessionActivityTy
             throw new IllegalArgumentException("type é obrigatório");
         }
         note = note == null || note.isBlank() ? null : note.trim();
-        if (type == CashSessionActivityType.OUTRO && note == null) {
-            throw new IllegalArgumentException("note é obrigatória quando type = OUTRO");
+        if (type.requiresNote() && note == null) {
+            throw new IllegalArgumentException("note é obrigatória quando type = " + type.name());
         }
         if (note != null && note.length() > NOTE_MAX_LENGTH) {
             throw new IllegalArgumentException("note tem no máximo " + NOTE_MAX_LENGTH + " caracteres");

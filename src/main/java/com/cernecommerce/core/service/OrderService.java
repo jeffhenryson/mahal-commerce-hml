@@ -14,6 +14,11 @@ import com.cernecommerce.core.domain.exception.pedido.CashRefundRequiresOpenSess
 import com.cernecommerce.core.domain.exception.pedido.OrderDeliveryNotEditableException;
 import com.cernecommerce.core.domain.exception.pedido.OrderHasNoDeliveryException;
 import com.cernecommerce.core.domain.exception.pedido.OrderNotFoundException;
+import com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException;
+import com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException;
+import com.cernecommerce.core.domain.model.pedido.OrderCustomerLink;
+import com.cernecommerce.core.ports.out.crm.CustomerRepository;
+import com.cernecommerce.core.ports.out.pedido.OrderCustomerLinkRepository;
 import com.cernecommerce.core.ports.out.pedido.OrderItemRefundRepository;
 import com.cernecommerce.core.ports.out.pedido.OrderItemExchangeRepository;
 import com.cernecommerce.core.domain.exception.pdv.NoOpenCashRegisterSessionException;
@@ -23,7 +28,11 @@ import com.cernecommerce.core.domain.exception.pedido.SettlementMethodRequiredEx
 import com.cernecommerce.core.domain.model.pedido.OrderItemExchange;
 import com.cernecommerce.core.domain.model.recebivel.CustomerReceivable;
 import com.cernecommerce.core.domain.model.pedido.RefundDestination;
+import com.cernecommerce.core.domain.model.pedido.RefundMethod;
 import com.cernecommerce.core.domain.model.pedido.OrderItemRefund;
+import com.cernecommerce.core.domain.model.pedido.ExchangePlan;
+import com.cernecommerce.core.domain.model.pedido.PaymentShare;
+import com.cernecommerce.core.domain.model.pedido.RefundPlan;
 import com.cernecommerce.core.domain.model.pedido.RefundPlanLine;
 import com.cernecommerce.core.domain.model.pagamento.RefundPot;
 import com.cernecommerce.core.domain.model.Money;
@@ -80,12 +89,17 @@ public class OrderService implements OrderUseCase {
     private final ReceivableUseCase receivableUseCase;
     private final OrderItemRefundRepository itemRefundRepository;
     private final OrderItemExchangeRepository itemExchangeRepository;
+    private final CustomerRepository customerRepository;
+    private final OrderCustomerLinkRepository customerLinkRepository;
 
     public OrderService(OrderRepository orderRepository, EstoqueUseCase estoqueUseCase,
             OrderPaymentRepository orderPaymentRepository, CashbackUseCase cashbackUseCase,
             CashRegisterRepository cashRegisterRepository, OrderPaymentCorrectionRepository correctionRepository,
             ReceivableUseCase receivableUseCase, OrderItemRefundRepository itemRefundRepository,
-            OrderItemExchangeRepository itemExchangeRepository) {
+            OrderItemExchangeRepository itemExchangeRepository, CustomerRepository customerRepository,
+            OrderCustomerLinkRepository customerLinkRepository) {
+        this.customerRepository = customerRepository;
+        this.customerLinkRepository = customerLinkRepository;
         this.receivableUseCase = receivableUseCase;
         this.itemRefundRepository = itemRefundRepository;
         this.itemExchangeRepository = itemExchangeRepository;
@@ -220,7 +234,45 @@ public class OrderService implements OrderUseCase {
         // PED-C011 — travado: decide sobre as linhas de pagamento, como a correção.
         Order order = getOrderForUpdate(orderId);
         String reason = command.reason();
+        RefundPlan plan = planRefund(orderId, order, command, username, ownSessionOnly, true);
+        Instant now = Instant.now();
 
+        returnToStock(order, plan.lines(), command.itemLots(), plan.completes(), username);
+        applyPaymentShares(orderId, plan, reason, username);
+
+        // O ledger reverte uma entrada EARNED inteira: no parcial, só a do item que zerou agora.
+        if (plan.completes()) {
+            cashbackUseCase.reverseEarningsForOrder(order);
+            cashbackUseCase.restoreRedemptionForOrder(order, null);
+        } else {
+            cashbackUseCase.reverseEarningsForOrderItems(order, plan.zeroedItems());
+            BigDecimal cashbackPart = plan.requested().subtract(plan.cashPart());
+            if (cashbackPart.signum() > 0) {
+                cashbackUseCase.restoreRedemptionForOrder(order, cashbackPart);
+            }
+        }
+
+        Long refundSessionId = plan.refundSessionId();
+        itemRefundRepository.saveAll(plan.lines().stream()
+                .map(l -> OrderItemRefund.register(orderId, l.item().id(), l.item().sku(), l.quantity(),
+                        l.destination(), l.amount(), costOf(l.item(), l.quantity()), reason, refundSessionId,
+                        username, now))
+                .toList());
+
+        if (!plan.completes()) {
+            return order;
+        }
+        // CRM-F010 — devolvida a mercadoria, o marcado em aberto do pedido deixa de ser devido.
+        receivableUseCase.cancelOpenForOrder(orderId, "Pedido reembolsado: " + reason, username);
+        return orderRepository.save(order.refunded(reason, now));
+    }
+
+    /**
+     * Monta o {@link RefundPlan}. {@code lockSession}: o estorno de verdade trava o caixa de quem
+     * estorna (PED-C013); a prévia só lê.
+     */
+    private RefundPlan planRefund(Long orderId, Order order, RefundCommand command, String username,
+            boolean ownSessionOnly, boolean lockSession) {
         // A transição é validada ANTES de mexer em estoque/pagamento/cashback: é o que impede um
         // estorno de pedido já REEMBOLSADO (ou ainda não pago) de estornar tudo de novo. O estorno
         // parcial não muda o status, mas exige o mesmo estado de origem.
@@ -236,7 +288,7 @@ public class OrderService implements OrderUseCase {
         if (ownSessionOnly && (refundSessionId == null || !refundSessionId.equals(order.sessionId()))) {
             throw new RefundNotOwnSessionException(orderId, username);
         }
-        if (refundSessionId != null) {
+        if (refundSessionId != null && lockSession) {
             // PED-C013 — mesma trava compartilhada de toda escrita que soma no esperado (PDV-C035).
             // Sem ela, um fechamento simultâneo gravava o esperado e o REFUNDED caía no caixa já
             // fechado: a cédula saía e a conferência não a contava.
@@ -248,9 +300,12 @@ public class OrderService implements OrderUseCase {
             }
         }
         List<OrderPayment> payments = orderPaymentRepository.findByOrderId(orderId);
+        RefundMethod refundMethod = command.refundMethod();
         // PED-C009 — sem caixa aberto o estorno em dinheiro cairia no caixa do pedido, talvez fechado
         // há dias. Decisão do dono (2026-10-17): devolver cédula exige gaveta aberta de quem devolve.
-        if (refundSessionId == null && hasCashLeftToRefund(payments)) {
+        // PDV UX parte 4 — refundMethod = DINHEIRO devolve tudo pela gaveta: sempre exige caixa.
+        if (refundSessionId == null
+                && (refundMethod == RefundMethod.DINHEIRO || hasCashLeftToRefund(payments, order.changeAmount()))) {
             throw new CashRefundRequiresOpenSessionException(orderId, username);
         }
 
@@ -261,9 +316,6 @@ public class OrderService implements OrderUseCase {
                 : requestedLines(order, already, command.items());
         Map<Integer, BigDecimal> planned = plannedByIndex(lines);
         boolean completes = completes(order, already, planned);
-        Instant now = Instant.now();
-
-        returnToStock(order, lines, command.itemLots(), completes, username);
 
         BigDecimal requested = lines.stream().map(RefundPlanLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         // V186 — num pedido pago em parte com cashback, o valor do item volta na mesma proporção em
@@ -271,32 +323,9 @@ public class OrderService implements OrderUseCase {
         BigDecimal cashFraction = order.cashbackEarningFraction();
         BigDecimal cashPart = cashFraction.compareTo(BigDecimal.ONE) == 0 ? requested
                 : requested.multiply(cashFraction).setScale(Money.MONEY_SCALE, Money.ROUNDING);
-        refundPayments(orderId, payments, completes, cashPart, refundSessionId, reason, username);
-
-        // O ledger reverte uma entrada EARNED inteira: no parcial, só a do item que zerou agora.
-        if (completes) {
-            cashbackUseCase.reverseEarningsForOrder(order);
-            cashbackUseCase.restoreRedemptionForOrder(order, null);
-        } else {
-            cashbackUseCase.reverseEarningsForOrderItems(order, zeroedItems(order, already, planned));
-            BigDecimal cashbackPart = requested.subtract(cashPart);
-            if (cashbackPart.signum() > 0) {
-                cashbackUseCase.restoreRedemptionForOrder(order, cashbackPart);
-            }
-        }
-
-        itemRefundRepository.saveAll(lines.stream()
-                .map(l -> OrderItemRefund.register(orderId, l.item().id(), l.item().sku(), l.quantity(),
-                        l.destination(), l.amount(), costOf(l.item(), l.quantity()), reason, refundSessionId,
-                        username, now))
-                .toList());
-
-        if (!completes) {
-            return order;
-        }
-        // CRM-F010 — devolvida a mercadoria, o marcado em aberto do pedido deixa de ser devido.
-        receivableUseCase.cancelOpenForOrder(orderId, "Pedido reembolsado: " + reason, username);
-        return orderRepository.save(order.refunded(reason, now));
+        List<PaymentShare> shares = allocatePayments(orderId, payments, completes, cashPart, order.changeAmount());
+        List<Long> zeroed = completes ? List.of() : zeroedItems(order, already, planned);
+        return new RefundPlan(lines, completes, requested, cashPart, refundSessionId, shares, refundMethod, zeroed);
     }
 
     @Override
@@ -326,6 +355,205 @@ public class OrderService implements OrderUseCase {
     public ExchangeResult exchangeItem(Long orderId, ExchangeCommand command, String username) {
         // Travado como o estorno (PED-C011): decide sobre as unidades restantes e as linhas de pagamento.
         Order order = getOrderForUpdate(orderId);
+        ExchangePlan plan = planExchange(orderId, order, command, username, true);
+        List<RefundPlanLine> lines = plan.lines();
+        Map<Long, BigDecimal> already = plan.already();
+        OrderItem newItem = plan.newItem();
+        BigDecimal returnedAmount = plan.returnedAmount();
+        BigDecimal newAmount = plan.newAmount();
+        BigDecimal difference = plan.difference();
+        PaymentMethod method = plan.method();
+        Long sessionId = plan.sessionId();
+
+        // Estoque: a devolvida volta (RESTOCK) ou é perda sem mexer no saldo (DISCARD); a nova sai.
+        String movementReason = "Troca no pedido " + order.orderNumber();
+        try (var origem = StockMovementOriginContext.open(StockMovementOrigin.order(order.id()))) {
+            for (RefundPlanLine line : lines) {
+                if (line.destination().returnsToStock()) {
+                    estoqueUseCase.adjustStock(line.item().sku(), order.warehouseCode(), MovementType.ENTRADA,
+                            line.quantity(), movementReason, username, null, null);
+                }
+            }
+            estoqueUseCase.adjustStock(command.newSku(), order.warehouseCode(), MovementType.SAIDA,
+                    command.newQuantity(), movementReason, username);
+        }
+
+        Order saved = orderRepository.save(order.withAddedItem(newItem));
+        Set<Long> originalIds = order.items().stream().map(OrderItem::id).collect(Collectors.toSet());
+        Long newItemId = saved.items().stream().map(OrderItem::id)
+                .filter(id -> id != null && !originalIds.contains(id))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("item da troca não recebeu id"));
+
+        Long paymentId = null;
+        if (difference.signum() > 0) {
+            paymentId = orderPaymentRepository.save(
+                    OrderPayment.capturedInSession(orderId, method, difference, sessionId)).id();
+        } else if (difference.signum() < 0) {
+            paymentId = orderPaymentRepository.save(
+                    OrderPayment.refundedInSession(orderId, method, difference.negate(), sessionId)).id();
+        }
+
+        // O ledger reverte uma entrada EARNED inteira: só a do item que zerou agora (como no parcial).
+        cashbackUseCase.reverseEarningsForOrderItems(order, zeroedItems(order, already, plannedByIndex(lines)));
+
+        Instant now = Instant.now();
+        String reason = command.reason();
+        OrderItemExchange exchange = itemExchangeRepository.save(OrderItemExchange.register(orderId,
+                lines.getFirst().item().id(), command.sku(), command.quantity(), command.destination(), newItemId,
+                command.newSku(), command.newQuantity(), returnedAmount, newAmount, method, paymentId, sessionId,
+                reason, username, now));
+        itemRefundRepository.saveAll(lines.stream()
+                .map(l -> OrderItemRefund.forExchange(exchange.id(), orderId, l.item().id(), l.item().sku(),
+                        l.quantity(), l.destination(), l.amount(), costOf(l.item(), l.quantity()), reason, sessionId,
+                        username, now))
+                .toList());
+        return new ExchangeResult(saved, exchange);
+    }
+
+    // ── PDV UX parte 4: prévia do estorno e da troca ────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public OperationPreview previewRefund(Long orderId, RefundCommand command, String username,
+            boolean ownSessionOnly) {
+        Order order = getOrder(orderId);
+        RefundPlan plan = planRefund(orderId, order, command, username, ownSessionOnly, false);
+        List<PreviewAllocation> allocations = new ArrayList<>();
+        BigDecimal toCustomer = BigDecimal.ZERO;
+        BigDecimal drawerDelta = BigDecimal.ZERO;
+        for (PaymentShare share : plan.shares()) {
+            OrderPayment payment = share.payment();
+            if (payment.status() != PaymentStatus.CAPTURED) {
+                // A parte marcada abate o marcado: não é dinheiro que volta ao cliente.
+                allocations.add(new PreviewAllocation(payment.method(), "OUTRO", share.amount()));
+                continue;
+            }
+            toCustomer = toCustomer.add(share.amount());
+            boolean cash = plan.refundMethod() == RefundMethod.DINHEIRO || payment.method() == PaymentMethod.DINHEIRO;
+            if (cash) {
+                drawerDelta = drawerDelta.subtract(share.amount());
+                allocations.add(new PreviewAllocation(PaymentMethod.DINHEIRO, "GAVETA", share.amount()));
+            } else {
+                allocations.add(new PreviewAllocation(payment.method(), destinationOf(payment), share.amount()));
+            }
+        }
+        BigDecimal cashback = cashbackUseCase.previewReversal(order, plan.completes() ? null : plan.zeroedItems());
+        return new OperationPreview(plan.requested(), BigDecimal.ZERO, cashback, toCustomer, BigDecimal.ZERO,
+                mergeAllocations(allocations), plan.refundSessionId(), drawerDelta);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OperationPreview previewExchange(Long orderId, ExchangeCommand command, String username) {
+        Order order = getOrder(orderId);
+        ExchangePlan plan = planExchange(orderId, order, command, username, false);
+        // A troca baixa o novo SKU dentro do adjustStock; a prévia confere o saldo antes, para recusar
+        // com o mesmo INSUFFICIENT_STOCK.
+        var balance = estoqueUseCase.getStockBalance(command.newSku(), order.warehouseCode());
+        if (balance.quantity().compareTo(command.newQuantity()) < 0) {
+            throw new com.cernecommerce.core.domain.exception.estoque.InsufficientStockException(command.newSku(),
+                    balance.warehouseId(), balance.quantity(), command.newQuantity());
+        }
+        BigDecimal difference = plan.difference();
+        BigDecimal toCustomer = difference.signum() < 0 ? difference.negate() : BigDecimal.ZERO;
+        BigDecimal fromCustomer = difference.signum() > 0 ? difference : BigDecimal.ZERO;
+        List<PreviewAllocation> allocations = new ArrayList<>();
+        BigDecimal drawerDelta = BigDecimal.ZERO;
+        if (difference.signum() != 0) {
+            boolean cash = plan.method() == PaymentMethod.DINHEIRO;
+            allocations.add(new PreviewAllocation(plan.method(), cash ? "GAVETA" : "OUTRO", difference.abs()));
+            if (cash) {
+                drawerDelta = difference;
+            }
+        }
+        BigDecimal cashback = cashbackUseCase.previewReversal(order,
+                zeroedItems(order, plan.already(), plannedByIndex(plan.lines())));
+        return new OperationPreview(plan.returnedAmount(), plan.newAmount(), cashback, toCustomer, fromCustomer,
+                allocations, plan.sessionId(), drawerDelta);
+    }
+
+    /** Para onde vai o estorno de uma linha não-dinheiro: a operadora da cobrança, se houver. */
+    private static String destinationOf(OrderPayment payment) {
+        if (payment.method() == PaymentMethod.DINHEIRO) {
+            return "GAVETA";
+        }
+        return payment.provider() == null ? "OUTRO" : payment.provider().name();
+    }
+
+    /** Junta as partes de mesma forma e destino (duas linhas PIX do mesmo pedido viram uma), maior primeiro. */
+    private static List<PreviewAllocation> mergeAllocations(List<PreviewAllocation> allocations) {
+        Map<String, PreviewAllocation> merged = new java.util.LinkedHashMap<>();
+        for (PreviewAllocation a : allocations) {
+            merged.merge(a.method() + "|" + a.destination(), a,
+                    (x, y) -> new PreviewAllocation(x.method(), x.destination(), x.amount().add(y.amount())));
+        }
+        return merged.values().stream()
+                .sorted((x, y) -> y.amount().compareTo(x.amount()))
+                .toList();
+    }
+
+    // ── PDV UX parte 4: vincular / trocar o cliente do pedido ───────────────────────────────
+
+    @Override
+    @Transactional
+    public CustomerLinkResult linkCustomer(Long orderId, Long customerId, String username) {
+        if (customerId == null) {
+            throw new IllegalArgumentException("customerId é obrigatório");
+        }
+        // Travado como o estorno: decide sobre os ganhos de cashback e não pode cruzar com um estorno.
+        Order order = getOrderForUpdate(orderId);
+        if (order.status() == OrderStatus.CANCELADO || order.status() == OrderStatus.REEMBOLSADO) {
+            throw new OrderNotEligibleException(orderId, "pedido " + order.status().name().toLowerCase());
+        }
+        customerRepository.findById(customerId).orElseThrow(() -> new CustomerNotFoundException(customerId));
+        Long previous = order.customerId();
+        if (customerId.equals(previous)) {
+            return new CustomerLinkResult(order, null);
+        }
+        // O marcado e o cashback resgatado são do cliente anterior: trocar o pedido de dono deixaria a
+        // dívida ou o resgate pendurados em quem não comprou mais nada.
+        boolean onAccount = orderPaymentRepository.findByOrderId(orderId).stream()
+                .anyMatch(p -> p.method() == PaymentMethod.MARCADO);
+        if (onAccount) {
+            throw new OrderNotEligibleException(orderId, "tem parte marcada no cliente anterior");
+        }
+        if (order.cashbackRedeemed() != null && order.cashbackRedeemed().signum() > 0) {
+            throw new OrderNotEligibleException(orderId, "usou cashback do cliente anterior");
+        }
+
+        if (order.paidAt() != null) {
+            // Pedido pago: o ganho da venda muda de dono. Os itens já zerados por estorno ficam de fora,
+            // como ficaria o ganho deles se o cliente estivesse na venda.
+            Map<Long, BigDecimal> refunded = itemRefundRepository.sumQuantityByOrderItem(orderId);
+            Set<Long> zeroed = order.items().stream()
+                    .filter(i -> i.id() != null
+                            && refunded.getOrDefault(i.id(), BigDecimal.ZERO).compareTo(i.quantity()) >= 0)
+                    .map(OrderItem::id)
+                    .collect(Collectors.toSet());
+            cashbackUseCase.transferEarningsForOrder(order, customerId, zeroed);
+        }
+        // Pedido ainda não pago: só o dono muda; o ganho vem no pagamento, pelo caminho de sempre.
+
+        Order saved = orderRepository.save(order.withCustomer(customerId));
+        OrderCustomerLink link = customerLinkRepository.save(
+                OrderCustomerLink.register(orderId, previous, customerId, username, Instant.now()));
+        return new CustomerLinkResult(saved, link);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<OrderCustomerLink> getLatestCustomerLink(Long orderId) {
+        return customerLinkRepository.findLatestByOrderId(orderId);
+    }
+
+    /**
+     * O que uma troca faria, sem gravar (PDV UX parte 4: a prévia usa o mesmo plano). Recusa o que a
+     * troca recusaria. {@code lockSession}: a troca de verdade trava o caixa de quem troca (PED-C013).
+     */
+    private ExchangePlan planExchange(Long orderId, Order order, ExchangeCommand command, String username,
+            boolean lockSession) {
+
         // Mesmo estado de origem do estorno: pago e ainda não totalmente reembolsado.
         if (!order.allowedTransitions().contains(OrderStatus.REEMBOLSADO)) {
             throw new OrderNotExchangeableException(orderId, order.status());
@@ -376,7 +604,7 @@ public class OrderService implements OrderUseCase {
         if (needsDrawer && sessionId == null) {
             throw new NoOpenCashRegisterSessionException(username);
         }
-        if (sessionId != null) {
+        if (sessionId != null && lockSession) {
             // PED-C013 — mesma trava compartilhada do estorno (PDV-C035).
             cashRegisterRepository.lockForShare(sessionId);
             boolean stillOpen = cashRegisterRepository.findById(sessionId)
@@ -385,51 +613,7 @@ public class OrderService implements OrderUseCase {
                 throw new CashRegisterSessionClosedException(sessionId);
             }
         }
-
-        // Estoque: a devolvida volta (RESTOCK) ou é perda sem mexer no saldo (DISCARD); a nova sai.
-        String movementReason = "Troca no pedido " + order.orderNumber();
-        try (var origem = StockMovementOriginContext.open(StockMovementOrigin.order(order.id()))) {
-            for (RefundPlanLine line : lines) {
-                if (line.destination().returnsToStock()) {
-                    estoqueUseCase.adjustStock(line.item().sku(), order.warehouseCode(), MovementType.ENTRADA,
-                            line.quantity(), movementReason, username, null, null);
-                }
-            }
-            estoqueUseCase.adjustStock(command.newSku(), order.warehouseCode(), MovementType.SAIDA,
-                    command.newQuantity(), movementReason, username);
-        }
-
-        Order saved = orderRepository.save(order.withAddedItem(newItem));
-        Set<Long> originalIds = order.items().stream().map(OrderItem::id).collect(Collectors.toSet());
-        Long newItemId = saved.items().stream().map(OrderItem::id)
-                .filter(id -> id != null && !originalIds.contains(id))
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("item da troca não recebeu id"));
-
-        Long paymentId = null;
-        if (difference.signum() > 0) {
-            paymentId = orderPaymentRepository.save(
-                    OrderPayment.capturedInSession(orderId, method, difference, sessionId)).id();
-        } else if (difference.signum() < 0) {
-            paymentId = orderPaymentRepository.save(
-                    OrderPayment.refundedInSession(orderId, method, difference.negate(), sessionId)).id();
-        }
-
-        // O ledger reverte uma entrada EARNED inteira: só a do item que zerou agora (como no parcial).
-        cashbackUseCase.reverseEarningsForOrderItems(order, zeroedItems(order, already, plannedByIndex(lines)));
-
-        Instant now = Instant.now();
-        String reason = command.reason();
-        OrderItemExchange exchange = itemExchangeRepository.save(OrderItemExchange.register(orderId,
-                lines.getFirst().item().id(), command.sku(), command.quantity(), command.destination(), newItemId,
-                command.newSku(), command.newQuantity(), returnedAmount, newAmount, method, paymentId, sessionId,
-                reason, username, now));
-        itemRefundRepository.saveAll(lines.stream()
-                .map(l -> OrderItemRefund.forExchange(exchange.id(), orderId, l.item().id(), l.item().sku(),
-                        l.quantity(), l.destination(), l.amount(), costOf(l.item(), l.quantity()), reason, sessionId,
-                        username, now))
-                .toList());
-        return new ExchangeResult(saved, exchange);
+        return new ExchangePlan(lines, already, newItem, returnedAmount, newAmount, difference, method, sessionId);
     }
 
     /** Sem {@code items}: tudo o que ainda não foi estornado, com um destino só. */
@@ -585,29 +769,36 @@ public class OrderService implements OrderUseCase {
     }
 
     /**
-     * Devolve o dinheiro. Cada estorno é uma linha REFUNDED nova — nunca um update —, na forma de
-     * pagamento original e na sessão de quem estorna.
+     * A parte de cada linha de pagamento num estorno, sem gravar. Cada estorno vira uma linha
+     * REFUNDED nova — nunca um update —, na forma de pagamento original e na sessão de quem estorna.
      *
      * <ul>
      *   <li>O estorno que completa o pedido devolve todo o restante de cada pagamento CAPTURED (taxa de
      *       serviço e de entrega incluídas); o marcado é cancelado por quem chama.</li>
-     *   <li>O parcial devolve o líquido das unidades, limitado ao que ainda resta, rateado entre as
-     *       formas de pagamento pelo peso de cada uma na venda. A parte do marcado abate o recebível.</li>
+     *   <li>O parcial devolve {@code requested}, limitado ao que ainda resta, rateado entre as formas
+     *       de pagamento pelo peso de cada uma na venda. A parte do marcado abate o recebível.</li>
      * </ul>
+     *
+     * <p>F-01 — peso e restante da linha DINHEIRO são <b>líquidos do troco</b> ({@link #netCaptured}):
+     * a linha guarda o valor entregue, e devolver o entregue tirava da gaveta o troco uma segunda vez.
      */
-    private void refundPayments(Long orderId, List<OrderPayment> payments, boolean completes, BigDecimal requested,
-            Long refundSessionId, String reason, String username) {
-        // O REFUNDED não aponta a linha de origem: o já estornado de cada método é descontado das
-        // linhas CAPTURED daquele método, na ordem em que foram lançadas.
+    private List<PaymentShare> allocatePayments(Long orderId, List<OrderPayment> payments, boolean completes,
+            BigDecimal requested, BigDecimal changeAmount) {
+        // O REFUNDED não aponta a linha de origem: o já estornado de cada forma é descontado das
+        // linhas CAPTURED daquela forma, na ordem em que foram lançadas. PDV UX parte 4 — um estorno
+        // devolvido em dinheiro conta na forma de origem (sourceMethod), não em DINHEIRO.
         Map<PaymentMethod, BigDecimal> refundedByMethod = new EnumMap<>(PaymentMethod.class);
         payments.stream().filter(p -> p.status() == PaymentStatus.REFUNDED)
-                .forEach(p -> refundedByMethod.merge(p.method(), p.amount(), BigDecimal::add));
+                .forEach(p -> refundedByMethod.merge(p.sourceMethod(), p.amount(), BigDecimal::add));
+        List<BigDecimal> net = netCaptured(payments, changeAmount);
         List<RefundPot> pots = new ArrayList<>();
-        for (OrderPayment payment : payments) {
+        for (int i = 0; i < payments.size(); i++) {
+            OrderPayment payment = payments.get(i);
             if (payment.status() == PaymentStatus.CAPTURED) {
-                BigDecimal used = refundedByMethod.getOrDefault(payment.method(), BigDecimal.ZERO).min(payment.amount());
+                BigDecimal netAmount = net.get(i);
+                BigDecimal used = refundedByMethod.getOrDefault(payment.method(), BigDecimal.ZERO).min(netAmount);
                 refundedByMethod.merge(payment.method(), used.negate(), BigDecimal::add);
-                pots.add(new RefundPot(payment, payment.amount(), payment.amount().subtract(used)));
+                pots.add(new RefundPot(payment, netAmount, netAmount.subtract(used)));
             } else if (payment.status() == PaymentStatus.ON_ACCOUNT && !completes) {
                 BigDecimal open = receivableUseCase.findByOrderId(orderId)
                         .filter(r -> r.status().isOpen())
@@ -617,45 +808,99 @@ public class OrderService implements OrderUseCase {
             }
         }
 
+        List<PaymentShare> result = new ArrayList<>();
         if (completes) {
             for (RefundPot pot : pots) {
                 if (pot.remaining().signum() > 0) {
-                    orderPaymentRepository.save(OrderPayment.refunded(pot.payment(), pot.remaining(), refundSessionId));
+                    result.add(new PaymentShare(pot.payment(), pot.remaining()));
                 }
             }
-            return;
+            return guardNotAboveNetLeft(result, pots);
         }
 
         BigDecimal available = pots.stream().map(RefundPot::remaining).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal total = requested.min(available);
         if (total.signum() <= 0) {
-            return;
+            return result;
         }
         List<BigDecimal> shares = RefundPot.allocate(total, pots);
         for (int i = 0; i < pots.size(); i++) {
-            BigDecimal share = shares.get(i);
-            if (share.signum() <= 0) {
-                continue;
+            if (shares.get(i).signum() > 0) {
+                result.add(new PaymentShare(pots.get(i).payment(), shares.get(i)));
             }
-            OrderPayment payment = pots.get(i).payment();
+        }
+        return guardNotAboveNetLeft(result, pots);
+    }
+
+    /**
+     * F-01 — o valor de cada linha CAPTURED líquido do troco, na mesma ordem de {@code payments}
+     * (as outras linhas entram pelo {@code amount}). O troco sai das linhas DINHEIRO da última para a
+     * primeira; {@code PdvService.validatePaymentsAndComputeChange} garante que ele cabe no total em
+     * dinheiro.
+     */
+    private static List<BigDecimal> netCaptured(List<OrderPayment> payments, BigDecimal changeAmount) {
+        List<BigDecimal> net = new ArrayList<>(payments.stream().map(OrderPayment::amount).toList());
+        BigDecimal change = changeAmount == null ? BigDecimal.ZERO : changeAmount;
+        for (int i = payments.size() - 1; i >= 0 && change.signum() > 0; i--) {
+            OrderPayment payment = payments.get(i);
+            if (payment.status() == PaymentStatus.CAPTURED && payment.method() == PaymentMethod.DINHEIRO) {
+                BigDecimal taken = change.min(payment.amount());
+                net.set(i, payment.amount().subtract(taken));
+                change = change.subtract(taken);
+            }
+        }
+        return net;
+    }
+
+    /**
+     * F-01 — guarda: o dinheiro devolvido nunca passa do que resta, líquido do troco e do já
+     * devolvido, nas linhas CAPTURED. Vale para o total (que devolve também as taxas de serviço e de
+     * entrega, por isso não dá para limitar ao valor dos itens) e para o parcial. Com os potes
+     * líquidos isso não acontece; se acontecer, é bug, e melhor recusar que tirar da gaveta o que
+     * não entrou nela. A parte que abate o marcado não conta: não é dinheiro devolvido.
+     */
+    private static List<PaymentShare> guardNotAboveNetLeft(List<PaymentShare> shares, List<RefundPot> pots) {
+        BigDecimal money = shares.stream().filter(s -> s.payment().status() == PaymentStatus.CAPTURED)
+                .map(PaymentShare::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal left = pots.stream().filter(p -> p.payment().status() == PaymentStatus.CAPTURED)
+                .map(RefundPot::remaining).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (money.compareTo(left) > 0) {
+            throw new IllegalStateException("estorno de " + money + " passaria do restante líquido " + left);
+        }
+        return shares;
+    }
+
+    /**
+     * Grava as partes do plano: CAPTURED vira REFUNDED na forma original ou, com
+     * {@code refundMethod = DINHEIRO}, em dinheiro da gaveta de quem estorna; a parte MARCADA abate o
+     * marcado (não se devolve em dinheiro o que o cliente ainda não pagou).
+     */
+    private void applyPaymentShares(Long orderId, RefundPlan plan, String reason, String username) {
+        for (PaymentShare share : plan.shares()) {
+            OrderPayment payment = share.payment();
             if (payment.status() == PaymentStatus.CAPTURED) {
-                orderPaymentRepository.save(OrderPayment.refunded(payment, share, refundSessionId));
+                orderPaymentRepository.save(plan.refundMethod() == RefundMethod.DINHEIRO
+                        ? OrderPayment.refundedInCash(payment, share.amount(), plan.refundSessionId())
+                        : OrderPayment.refunded(payment, share.amount(), plan.refundSessionId()));
             } else {
-                receivableUseCase.reduceOpenForOrder(orderId, share, "Estorno parcial: " + reason, username);
+                receivableUseCase.reduceOpenForOrder(orderId, share.amount(), "Estorno parcial: " + reason, username);
             }
         }
     }
 
-    /** PED-C009 — ainda há dinheiro capturado e não estornado neste pedido? */
-    private static boolean hasCashLeftToRefund(List<OrderPayment> payments) {
-        BigDecimal left = BigDecimal.ZERO;
+    /**
+     * PED-C009 — ainda há dinheiro capturado e não estornado neste pedido? F-01: líquido do troco,
+     * que a linha DINHEIRO guarda junto com o valor entregue.
+     */
+    private static boolean hasCashLeftToRefund(List<OrderPayment> payments, BigDecimal changeAmount) {
+        BigDecimal left = changeAmount == null ? BigDecimal.ZERO : changeAmount.negate();
         for (OrderPayment payment : payments) {
-            if (payment.method() != PaymentMethod.DINHEIRO) {
-                continue;
-            }
-            if (payment.status() == PaymentStatus.CAPTURED) {
+            // PDV UX parte 4 — o estorno conta na forma de origem: PIX devolvido em dinheiro não
+            // abate o dinheiro capturado.
+            if (payment.status() == PaymentStatus.CAPTURED && payment.method() == PaymentMethod.DINHEIRO) {
                 left = left.add(payment.amount());
-            } else if (payment.status() == PaymentStatus.REFUNDED) {
+            } else if (payment.status() == PaymentStatus.REFUNDED
+                    && payment.sourceMethod() == PaymentMethod.DINHEIRO) {
                 left = left.subtract(payment.amount());
             }
         }

@@ -299,6 +299,33 @@ class PdvCashCycleIT {
         assertThat(pdvUseCase.getOrder(vendida.id()).status()).isEqualTo(OrderStatus.CONCLUIDO);
     }
 
+    /**
+     * F-01 — estornar a venda paga com troco devolve o valor da venda, não o entregue: a gaveta volta
+     * ao que era antes dela. Até F-01 o estorno devolvia os 30 entregues e a gaveta ficava 8 abaixo.
+     */
+    @Test
+    void refundedSaleWithChangeBringsTheDrawerBackToBeforeTheSale() {
+        String operator = "caixa-" + uniqueSuffix();
+        String[] setup = givenStockedWarehouse(operator).split("\\|");
+        String warehouseCode = setup[0];
+        String sku = setup[1];
+
+        CashRegisterSession session = pdvUseCase.openSession(operator, new BigDecimal("155.00"), warehouseCode);
+        Order sold = pdvUseCase.registerSale(session.id(), null,
+                List.of(new SaleItemCommand(sku, BigDecimal.ONE, null)), cash("30.00"), operator);
+        flushAndClear();
+        // 155 + 30 entregues − 8 de troco = 177.
+        assertThat(pdvUseCase.getExpectedCash(session.id())).isEqualByComparingTo("177.00");
+
+        orderUseCase.refundOrder(sold.id(), "cliente desistiu", operator);
+        flushAndClear();
+
+        assertThat(orderUseCase.getRefundSnapshot(sold.id()).money()).isEqualByComparingTo("22.00");
+        CashRegisterSession closed = pdvUseCase.closeSession(session.id(), new BigDecimal("155.00"), operator);
+        assertThat(closed.expectedAmount()).isEqualByComparingTo("155.00");
+        assertThat(closed.diverges()).isFalse();
+    }
+
     @Test
     void movementsNetOutAgainstEachOther() {
         String operator = "caixa-" + uniqueSuffix();

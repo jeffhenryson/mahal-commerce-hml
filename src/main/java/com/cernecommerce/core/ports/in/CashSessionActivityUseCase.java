@@ -14,12 +14,27 @@ public interface CashSessionActivityUseCase {
      *
      * @throws com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionNotFoundException se não existir
      * @throws com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionClosedException se estiver fechada
+     *         (salvo {@code FECHAMENTO_CAIXA})
      * @throws com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionNotOwnedException se for de outro
      *         operador e {@code canAnySession} for falso
-     * @throws IllegalArgumentException {@code OUTRO} sem {@code note}, ou {@code note} acima de 280 caracteres
+     * @throws IllegalArgumentException {@code OUTRO}/{@code FECHAMENTO_CAIXA} sem {@code note}, ou {@code note} acima de 280 caracteres
      */
-    CashSessionActivity register(Long sessionId, CashSessionActivityType type, String note, String username,
+    default CashSessionActivity register(Long sessionId, CashSessionActivityType type, String note,
+            String username, boolean canAnySession) {
+        return registerOnce(sessionId, type, note, username, canAnySession).activity();
+    }
+
+    /**
+     * Como {@link #register}, dizendo se a linha foi criada agora. {@code FECHAMENTO_CAIXA} (PDV UX parte 4)
+     * é aceito em sessão fechada e é um por sessão: a segunda chamada devolve o existente com
+     * {@code created = false}.
+     */
+    Registration registerOnce(Long sessionId, CashSessionActivityType type, String note, String username,
             boolean canAnySession);
+
+    /** A atividade e se ela nasceu nesta chamada (201) ou já existia (200). */
+    record Registration(CashSessionActivity activity, boolean created) {
+    }
 
     /** Atividades da sessão, as mais recentes primeiro. */
     List<CashSessionActivity> list(Long sessionId);

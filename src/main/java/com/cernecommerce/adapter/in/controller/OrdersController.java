@@ -3,6 +3,9 @@ package com.cernecommerce.adapter.in.controller;
 import com.cernecommerce.adapter.in.converter.OrderDTOConverter;
 import com.cernecommerce.adapter.in.dtos.request.OrderAcceptRequest;
 import com.cernecommerce.adapter.in.dtos.request.OrderCancelRequest;
+import com.cernecommerce.adapter.in.dtos.request.OrderCustomerLinkRequest;
+import com.cernecommerce.adapter.in.dtos.request.PreviewChecks;
+import com.cernecommerce.adapter.in.dtos.response.OperationPreviewResponseDTO;
 import com.cernecommerce.adapter.in.dtos.request.OrderRejectRequest;
 import com.cernecommerce.adapter.in.dtos.request.OrderRefundRequest;
 import com.cernecommerce.adapter.in.dtos.request.OrderItemExchangeRequest;
@@ -285,6 +288,7 @@ public class OrdersController {
         // PDV-F026 — o detalhe deixa de precisar do recibo só para saber como o pedido foi pago.
         dto.setPayments(orderUseCase.getOrderPayments(orderId).stream().map(orderConverter::toResponse).toList());
         fillRefundedQuantities(dto, orderId);
+        fillCustomerLink(dto, orderId);
         // CRM-F010 — situação do marcado, se houver.
         var receivable = receivableUseCase.findByOrderId(orderId).orElse(null);
         dto.setPaymentStatus(OrderDTOConverter.paymentStatus(receivable));
@@ -619,7 +623,7 @@ public class OrdersController {
         boolean ownSessionOnly = !AuthUtils.hasAuthority(authentication, REFUND_AUTHORITY);
         OrderUseCase.RefundSnapshot refundedBefore = orderUseCase.getRefundSnapshot(orderId);
         Order order = orderUseCase.refundOrder(orderId,
-                new OrderUseCase.RefundCommand(request.getReason(), restock, itemLots, items),
+                new OrderUseCase.RefundCommand(request.getReason(), restock, itemLots, items, request.getRefundMethod()),
                 authentication.getName(), ownSessionOnly);
         OrderUseCase.RefundSnapshot refunded = orderUseCase.getRefundSnapshot(orderId).since(refundedBefore);
         Map<String, Object> details = new HashMap<>();
@@ -630,6 +634,9 @@ public class OrdersController {
         details.put("reason", request.getReason());
         details.put("partial", !items.isEmpty() && order.status() != OrderStatus.REEMBOLSADO);
         details.put("restock", restock);
+        if (request.getRefundMethod() != null) {
+            details.put("refundMethod", request.getRefundMethod().name());
+        }
         details.put("moneyRefunded", refunded.money());
         details.put("onAccount", refunded.onAccount());
         details.put("refundedItems", refunded.items().stream()
@@ -688,11 +695,150 @@ public class OrdersController {
         if (method != null) {
             details.put("settlementMethod", method.name());
         }
+        // PDV UX parte 4 — só registro: quanto o cliente entregou em dinheiro e o troco.
+        if (request.getCashReceived() != null) {
+            details.put("cashReceived", request.getCashReceived());
+            java.math.BigDecimal difference = result.exchange().difference();
+            if (difference != null && difference.signum() > 0) {
+                details.put("change", request.getCashReceived().subtract(difference));
+            }
+        }
         publisher.publishEvent(
                 AuditEvent.of(EventType.ORDER_ITEM_EXCHANGED, authentication.getName(), details));
         OrderAdminResponseDTO dto = orderConverter.toAdminResponse(order);
         fillRefundedQuantities(dto, orderId);
         return ResponseEntity.ok(dto);
+    }
+
+    @Operation(summary = "Prévia do reembolso: o mesmo cálculo, sem gravar nada (PDV UX parte 4)",
+            description = "Mesmo corpo de /refund (reason opcional) e os mesmos erros. Devolve o que sai, por onde "
+                    + "e o \"Esperado no caixa\" antes e depois, do caixa aberto de quem estorna.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Prévia",
+                    content = @Content(schema = @Schema(implementation = OperationPreviewResponseDTO.class))),
+            @ApiResponse(responseCode = "403", description = "REFUND_NOT_OWN_SESSION", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Pedido não encontrado", content = @Content),
+            @ApiResponse(responseCode = "409", description = "Os mesmos do /refund", content = @Content),
+            @ApiResponse(responseCode = "422", description = "REFUND_QUANTITY_EXCEEDED", content = @Content)
+    })
+    @PostMapping("/{id}/refund/preview")
+    @PreAuthorize("hasAnyAuthority('ORDER_REFUND', 'ORDER_REFUND_OWN_SESSION')")
+    public ResponseEntity<OperationPreviewResponseDTO> previewRefund(@PathVariable("id") Long orderId,
+            @Validated(PreviewChecks.class) @RequestBody OrderRefundRequest request, Authentication authentication) {
+        List<OrderUseCase.RefundItemCommand> items = request.getItems() == null ? List.of()
+                : request.getItems().stream()
+                        .map(i -> new OrderUseCase.RefundItemCommand(i.getSku(), i.getQuantity(), i.getDestination()))
+                        .toList();
+        boolean restock = request.getRestock() == null || request.getRestock();
+        boolean ownSessionOnly = !AuthUtils.hasAuthority(authentication, REFUND_AUTHORITY);
+        OrderUseCase.OperationPreview preview = orderUseCase.previewRefund(orderId,
+                new OrderUseCase.RefundCommand(request.getReason(), restock, List.of(), items,
+                        request.getRefundMethod()),
+                authentication.getName(), ownSessionOnly);
+        return ResponseEntity.ok(toPreviewResponse(preview));
+    }
+
+    @Operation(summary = "Prévia da troca de item: o mesmo cálculo, sem gravar nada (PDV UX parte 4)",
+            description = "Mesmo corpo de /items/exchange (reason opcional) e os mesmos erros, inclusive "
+                    + "INSUFFICIENT_STOCK do novo SKU.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Prévia",
+                    content = @Content(schema = @Schema(implementation = OperationPreviewResponseDTO.class))),
+            @ApiResponse(responseCode = "400", description = "SETTLEMENT_METHOD_REQUIRED, INSUFFICIENT_STOCK, "
+                    + "PARENT_NOT_SELLABLE", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Pedido ou newSku não encontrado; NO_OPEN_SESSION",
+                    content = @Content),
+            @ApiResponse(responseCode = "409", description = "ORDER_NOT_EXCHANGEABLE", content = @Content),
+            @ApiResponse(responseCode = "422", description = "EXCHANGE_ITEM_INVALID", content = @Content)
+    })
+    @PostMapping("/{id}/items/exchange/preview")
+    @PreAuthorize("hasAuthority('ORDER_REFUND')")
+    public ResponseEntity<OperationPreviewResponseDTO> previewExchange(@PathVariable("id") Long orderId,
+            @Validated(PreviewChecks.class) @RequestBody OrderItemExchangeRequest request,
+            Authentication authentication) {
+        PaymentMethod method = request.getSettlementMethod() == null ? null
+                : PaymentMethod.valueOf(request.getSettlementMethod());
+        OrderUseCase.OperationPreview preview = orderUseCase.previewExchange(orderId,
+                new OrderUseCase.ExchangeCommand(request.getSku(), request.getQuantity(), request.getDestination(),
+                        request.getNewSku(), request.getNewQuantity(), request.getReason(), method),
+                authentication.getName());
+        return ResponseEntity.ok(toPreviewResponse(preview));
+    }
+
+    /** O "Esperado no caixa" sai da mesma conta do fechamento ({@code PdvUseCase#getExpectedCash}). */
+    private OperationPreviewResponseDTO toPreviewResponse(OrderUseCase.OperationPreview preview) {
+        OperationPreviewResponseDTO dto = new OperationPreviewResponseDTO();
+        dto.setItemsAmount(preview.itemsAmount());
+        dto.setNewItemsAmount(preview.newItemsAmount());
+        dto.setCashbackReversed(preview.cashbackReversed());
+        dto.setAmountToCustomer(preview.amountToCustomer());
+        dto.setAmountFromCustomer(preview.amountFromCustomer());
+        dto.setAllocations(preview.allocations().stream().map(a -> {
+            OperationPreviewResponseDTO.Allocation allocation = new OperationPreviewResponseDTO.Allocation();
+            allocation.setMethod(a.method().name());
+            allocation.setDestination(a.destination());
+            allocation.setAmount(a.amount());
+            return allocation;
+        }).toList());
+        if (!preview.allocations().isEmpty()) {
+            dto.setMethod(preview.allocations().getFirst().method().name());
+            dto.setDestination(preview.allocations().getFirst().destination());
+        }
+        if (preview.sessionId() != null) {
+            java.math.BigDecimal before = pdvUseCase.getExpectedCash(preview.sessionId());
+            dto.setExpectedCashBefore(before);
+            dto.setExpectedCashAfter(before.add(preview.drawerDelta()));
+        }
+        return dto;
+    }
+
+    @Operation(summary = "Vincula ou troca o cliente do pedido (PDV UX parte 4)",
+            description = "Qualquer pedido, sem limite de tempo nem de caixa — inclusive venda anônima do balcão. "
+                    + "Pedido pago: o cashback que ele gerou é estornado do cliente anterior e creditado no novo "
+                    + "(pelas regras da venda), na mesma transação; o crédito acontece uma vez por pedido. "
+                    + "Mesmo cliente: 200 sem mudança.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Vinculado, com o pedido atualizado",
+                    content = @Content(schema = @Schema(implementation = OrderAdminResponseDTO.class))),
+            @ApiResponse(responseCode = "404", description = "Pedido não encontrado; CUSTOMER_NOT_FOUND", content = @Content),
+            @ApiResponse(responseCode = "409", description = "ORDER_NOT_ELIGIBLE — pedido cancelado ou reembolsado, com "
+                    + "parte marcada, ou que usou cashback do cliente anterior; CASHBACK_ALREADY_USED — o cliente "
+                    + "anterior já resgatou o cashback deste pedido (nada muda)", content = @Content)
+    })
+    @PatchMapping("/{id}/customer")
+    @PreAuthorize("hasAnyAuthority('ORDER_REFUND', 'ORDER_REFUND_OWN_SESSION')")
+    public ResponseEntity<OrderAdminResponseDTO> linkCustomer(@PathVariable("id") Long orderId,
+            @Valid @RequestBody OrderCustomerLinkRequest request, Authentication authentication) {
+        OrderUseCase.CustomerLinkResult result = orderUseCase.linkCustomer(orderId, request.getCustomerId(),
+                authentication.getName());
+        Order order = result.order();
+        if (result.link() != null) {
+            Map<String, Object> details = new HashMap<>();
+            details.put("orderId", orderId);
+            details.put("orderNumber", String.valueOf(order.orderNumber()));
+            // AuditEvent.of copia com Map.copyOf, que recusa valor nulo: venda anônima vai sem "from".
+            if (result.link().fromCustomerId() != null) {
+                details.put("fromCustomerId", result.link().fromCustomerId());
+            }
+            details.put("toCustomerId", result.link().toCustomerId());
+            publisher.publishEvent(
+                    AuditEvent.of(EventType.ORDER_CUSTOMER_LINKED, authentication.getName(), details));
+        }
+        OrderAdminResponseDTO dto = orderConverter.toAdminResponse(order);
+        enrichCustomerNames(List.of(dto));
+        enrichOperatorNames(List.of(dto));
+        dto.setPayments(orderUseCase.getOrderPayments(orderId).stream().map(orderConverter::toResponse).toList());
+        fillRefundedQuantities(dto, orderId);
+        fillCustomerLink(dto, orderId);
+        return ResponseEntity.ok(dto);
+    }
+
+    /** PDV UX parte 4 — "Cliente vinculado por X em dd/MM hh:mm". */
+    private void fillCustomerLink(OrderAdminResponseDTO dto, Long orderId) {
+        orderUseCase.getLatestCustomerLink(orderId).ifPresent(link -> {
+            dto.setCustomerLinkedAt(link.createdAt());
+            dto.setCustomerLinkedBy(link.username());
+        });
     }
 
     /** PED-F004 — unidades já estornadas por linha, para o front limitar o próximo estorno. */

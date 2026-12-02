@@ -84,4 +84,11 @@ public class OrderPaymentEntity {
     /** PED-F006 — sessão de caixa onde a diferença de uma troca foi paga. Só em CAPTURED/CORRECTED. */
     @Column(name = "capture_session_id")
     private Long captureSessionId;
+
+    /**
+     * PDV UX parte 4 — estorno devolvido em dinheiro da gaveta de um pagamento feito em outra forma:
+     * a forma de que o valor é descontado. Nula = a própria {@code method}.
+     */
+    @Column(name = "refunded_from_method", length = 20)
+    private String refundedFromMethod;
 }

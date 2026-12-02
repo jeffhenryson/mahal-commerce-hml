@@ -421,6 +421,12 @@ public class PdvService implements PdvUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public BigDecimal getExpectedCash(Long sessionId) {
+        return expectedCash(getSession(sessionId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<PaymentTotal> getSessionPaymentTotals(Long sessionId) {
         getSession(sessionId);
         // PDV-C051 — três consultas agrupadas por método, no lugar de três por método (≈13 por chamada).

@@ -3,6 +3,7 @@ package com.cernecommerce.core.service;
 import com.cernecommerce.core.domain.model.pagamento.PaymentStatus;
 import com.cernecommerce.core.domain.model.pagamento.OrderPayment;
 import com.cernecommerce.core.ports.out.pagamento.OrderPaymentRepository;
+import com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException;
 import com.cernecommerce.core.domain.exception.cashback.CashbackRateAlreadyExistsException;
 import com.cernecommerce.core.domain.exception.cashback.CashbackRateNotFoundException;
 import com.cernecommerce.core.domain.exception.cashback.CashbackRedemptionNotAllowedException;
@@ -195,26 +196,82 @@ public class CashbackService implements CashbackUseCase {
             Instant availableAt = anchor.plus(settings.carenciaDias(), ChronoUnit.DAYS);
             Instant expiresAt = availableAt.plus(settings.expiracaoDias(), ChronoUnit.DAYS);
             Instant now = Instant.now();
+            saveItemEarnings(order, order.customerId(), java.util.Set.of(), now, availableAt, expiresAt);
+        }
+    }
 
-            // CRM-F010 — a parte MARCADA ainda não foi paga: o ganho dela vem na quitação
-            // (recordEarnedForReceivablePayment). Aqui só a fração efetivamente paga.
-            // V186 — e a parte paga com cashback resgatado também não gera cashback: o ganho sai
-            // sobre o líquido efetivamente pago.
-            BigDecimal paidFraction = paidFraction(order).multiply(order.cashbackEarningFraction());
+    /**
+     * Um {@code EARNED} por item elegível, sobre a fração efetivamente paga. A regra da venda,
+     * compartilhada com a troca de cliente do pedido.
+     */
+    private void saveItemEarnings(Order order, Long customerId, java.util.Collection<Long> excludedItemIds,
+            Instant now, Instant availableAt, Instant expiresAt) {
+        // CRM-F010 — a parte MARCADA ainda não foi paga: o ganho dela vem na quitação
+        // (recordEarnedForReceivablePayment). Aqui só a fração efetivamente paga.
+        // V186 — e a parte paga com cashback resgatado também não gera cashback: o ganho sai
+        // sobre o líquido efetivamente pago.
+        BigDecimal paidFraction = paidFraction(order).multiply(order.cashbackEarningFraction());
 
-            for (OrderItem item : order.items()) {
-                if (item.benefitsExcluded()) {
-                    continue; // categoria fora dos benefícios — nem taxa por SKU nem a global valem
-                }
-                BigDecimal amount = item.cashbackAmount();
-                if (amount != null && paidFraction.compareTo(BigDecimal.ONE) < 0) {
-                    amount = amount.multiply(paidFraction).setScale(Money.MONEY_SCALE, Money.ROUNDING);
-                }
-                if (amount != null && amount.signum() > 0) {
-                    cashbackEntryRepository.save(CashbackEntry.earned(order.customerId(), order.id(),
-                            item.id(), amount, now, availableAt, expiresAt));
+        for (OrderItem item : order.items()) {
+            if (item.benefitsExcluded()) {
+                continue; // categoria fora dos benefícios — nem taxa por SKU nem a global valem
+            }
+            if (item.id() != null && excludedItemIds.contains(item.id())) {
+                continue; // item já zerado por estorno: o ganho dele não existe mais
+            }
+            BigDecimal amount = item.cashbackAmount();
+            if (amount != null && paidFraction.compareTo(BigDecimal.ONE) < 0) {
+                amount = amount.multiply(paidFraction).setScale(Money.MONEY_SCALE, Money.ROUNDING);
+            }
+            if (amount != null && amount.signum() > 0) {
+                cashbackEntryRepository.save(CashbackEntry.earned(customerId, order.id(),
+                        item.id(), amount, now, availableAt, expiresAt));
+            }
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal previewReversal(Order order, java.util.Collection<Long> orderItemIds) {
+        return cashbackEntryRepository.findEarnedByOrderId(order.id()).stream()
+                .filter(e -> orderItemIds == null || (e.orderItemId() != null && orderItemIds.contains(e.orderItemId())))
+                .map(CashbackEntry::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    @Override
+    @Transactional
+    public void transferEarningsForOrder(Order order, Long newCustomerId,
+            java.util.Collection<Long> excludedItemIds) {
+        synchronized (earnedLocksByOrderId.computeIfAbsent(order.id(), id -> new Object())) {
+            List<CashbackEntry> active = cashbackEntryRepository.findEarnedByOrderId(order.id());
+            if (!active.isEmpty()) {
+                BigDecimal consumed = cashbackEntryRepository
+                        .sumConsumedByEarnedIds(active.stream().map(CashbackEntry::id).toList())
+                        .values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+                if (consumed.signum() > 0) {
+                    throw new CashbackAlreadyUsedException(order.id(), order.customerId());
                 }
             }
+            Instant now = Instant.now();
+            for (CashbackEntry earned : active) {
+                cashbackEntryRepository.save(CashbackEntry.reversed(earned, now));
+            }
+
+            if (newCustomerId == null || order.hasBossDiscount()) {
+                return;
+            }
+            Customer customer = customerRepository.findById(newCustomerId)
+                    .orElseThrow(() -> new CustomerNotFoundException(newCustomerId));
+            if (!customer.isOfficiallyRegistered()) {
+                return; // cliente "leve" (sem CPF) não acumula — mesma regra da venda
+            }
+            Instant anchor = order.paidAt() != null ? order.paidAt() : now;
+            CashbackSettings settings = getSettings();
+            Instant availableAt = anchor.plus(settings.carenciaDias(), ChronoUnit.DAYS);
+            Instant expiresAt = availableAt.plus(settings.expiracaoDias(), ChronoUnit.DAYS);
+            saveItemEarnings(order, newCustomerId, excludedItemIds == null ? java.util.Set.of() : excludedItemIds,
+                    now, availableAt, expiresAt);
         }
     }
 

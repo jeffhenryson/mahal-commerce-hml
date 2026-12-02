@@ -18,7 +18,22 @@ public record OrderPayment(Long id, Long orderId, PaymentMethod method, BigDecim
         PaymentStatus status, Integer installments, String gatewayRef, Instant authorizedAt,
         Instant capturedAt, Instant createdAt, PaymentChannel channel, PaymentProvider provider,
         Long correctionId, Long originCorrectionId, Instant correctedAt, String correctedBy,
-        java.time.LocalDate dueDate, Long refundSessionId, Long captureSessionId) {
+        java.time.LocalDate dueDate, Long refundSessionId, Long captureSessionId,
+        PaymentMethod refundedFromMethod) {
+
+    /**
+     * Sem a forma de origem do estorno — toda linha que não é um estorno devolvido em outra forma
+     * (PDV UX parte 4: {@code refundMethod = DINHEIRO}).
+     */
+    public OrderPayment(Long id, Long orderId, PaymentMethod method, BigDecimal amount,
+            PaymentStatus status, Integer installments, String gatewayRef, Instant authorizedAt,
+            Instant capturedAt, Instant createdAt, PaymentChannel channel, PaymentProvider provider,
+            Long correctionId, Long originCorrectionId, Instant correctedAt, String correctedBy,
+            java.time.LocalDate dueDate, Long refundSessionId, Long captureSessionId) {
+        this(id, orderId, method, amount, status, installments, gatewayRef, authorizedAt, capturedAt, createdAt,
+                channel, provider, correctionId, originCorrectionId, correctedAt, correctedBy, dueDate,
+                refundSessionId, captureSessionId, null);
+    }
 
     /**
      * Sem a sessão da captura — toda linha anterior a PED-F006, e toda captura que não é a diferença
@@ -91,6 +106,9 @@ public record OrderPayment(Long id, Long orderId, PaymentMethod method, BigDecim
             throw new IllegalArgumentException("refundSessionId só existe em linha REFUNDED");
         }
         // PED-F006 — a sessão da captura só existe na linha capturada (e na corrigida, que nasce dela).
+        if (refundedFromMethod != null && (status != PaymentStatus.REFUNDED || refundedFromMethod == method)) {
+            throw new IllegalArgumentException("refundedFromMethod só existe em linha REFUNDED de outra forma");
+        }
         if (captureSessionId != null && status != PaymentStatus.CAPTURED && status != PaymentStatus.CORRECTED) {
             throw new IllegalArgumentException("captureSessionId só existe em linha CAPTURED");
         }
@@ -186,6 +204,40 @@ public record OrderPayment(Long id, Long orderId, PaymentMethod method, BigDecim
                 original.provider(), null, null, null, null, null, refundSessionId);
     }
 
+    /**
+     * PDV UX parte 4 — estorno de {@code amount} de um pagamento CAPTURED devolvido em <b>dinheiro da
+     * gaveta</b> ({@code refundMethod = DINHEIRO}), qualquer que tenha sido a forma original. A linha
+     * nasce {@code DINHEIRO} (é a cédula que sai da gaveta de {@code refundSessionId}) e guarda em
+     * {@code refundedFromMethod} a forma de que o valor é descontado. Pagamento original em dinheiro
+     * é o estorno comum.
+     */
+    public static OrderPayment refundedInCash(OrderPayment original, BigDecimal amount, Long refundSessionId) {
+        if (original.method() == PaymentMethod.DINHEIRO) {
+            return refunded(original, amount, refundSessionId);
+        }
+        if (original.status() != PaymentStatus.CAPTURED) {
+            throw new IllegalArgumentException("só se estorna um pagamento CAPTURED");
+        }
+        if (amount == null || amount.signum() <= 0 || amount.compareTo(original.amount()) > 0) {
+            throw new IllegalArgumentException("valor do estorno fora do pagamento: " + amount);
+        }
+        if (refundSessionId == null) {
+            throw new IllegalArgumentException("estorno em dinheiro exige a sessão de caixa de quem devolve");
+        }
+        Instant now = Instant.now();
+        return new OrderPayment(null, original.orderId(), PaymentMethod.DINHEIRO, amount, PaymentStatus.REFUNDED,
+                null, null, now, null, now, null, null, null, null, null, null, null, refundSessionId, null,
+                original.method());
+    }
+
+    /**
+     * A forma de que um estorno é descontado: {@code refundedFromMethod} quando o valor saiu em outra
+     * forma (dinheiro da gaveta), senão a própria {@code method}.
+     */
+    public PaymentMethod sourceMethod() {
+        return refundedFromMethod != null ? refundedFromMethod : method;
+    }
+
     /** Reconstitui um pagamento a partir de persistência. */
     public static OrderPayment of(Long id, Long orderId, PaymentMethod method, BigDecimal amount,
             PaymentStatus status, Integer installments, String gatewayRef, Instant authorizedAt,
@@ -239,9 +291,21 @@ public record OrderPayment(Long id, Long orderId, PaymentMethod method, BigDecim
             Instant capturedAt, Instant createdAt, PaymentChannel channel, PaymentProvider provider,
             Long correctionId, Long originCorrectionId, Instant correctedAt, String correctedBy,
             java.time.LocalDate dueDate, Long refundSessionId, Long captureSessionId) {
+        return of(id, orderId, method, amount, status, installments, gatewayRef, authorizedAt, capturedAt,
+                createdAt, channel, provider, correctionId, originCorrectionId, correctedAt, correctedBy, dueDate,
+                refundSessionId, captureSessionId, null);
+    }
+
+    /** Reconstitui um pagamento completo, inclusive a forma de origem do estorno em dinheiro (PDV UX parte 4). */
+    public static OrderPayment of(Long id, Long orderId, PaymentMethod method, BigDecimal amount,
+            PaymentStatus status, Integer installments, String gatewayRef, Instant authorizedAt,
+            Instant capturedAt, Instant createdAt, PaymentChannel channel, PaymentProvider provider,
+            Long correctionId, Long originCorrectionId, Instant correctedAt, String correctedBy,
+            java.time.LocalDate dueDate, Long refundSessionId, Long captureSessionId,
+            PaymentMethod refundedFromMethod) {
         return new OrderPayment(id, orderId, method, amount, status, installments, gatewayRef,
                 authorizedAt, capturedAt, createdAt, channel, provider, correctionId, originCorrectionId,
-                correctedAt, correctedBy, dueDate, refundSessionId, captureSessionId);
+                correctedAt, correctedBy, dueDate, refundSessionId, captureSessionId, refundedFromMethod);
     }
 
     /**

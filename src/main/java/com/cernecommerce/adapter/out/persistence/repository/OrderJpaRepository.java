@@ -101,10 +101,10 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
      *
      * <p><b>Sem filtro de status, de propósito.</b> O troco saiu da gaveta no instante da venda e
      * não volta: pedido {@code RESERVADO} ainda não retirado já devolveu troco, e pedido
-     * {@code REEMBOLSADO} devolve ao cliente o valor <i>entregue</i> (é o {@code amount} da linha
-     * {@code CAPTURED} que {@code OrderPayment.refunded} espelha), de modo que o troco continua
-     * fora da gaveta dos dois lados da conta. Filtrar por {@code CONCLUIDO} devolveria o troco ao
-     * esperado no instante em que a venda fosse reembolsada.</p>
+     * {@code REEMBOLSADO} também. O estorno devolve só o <i>líquido</i> do troco (entregue − troco;
+     * F-01, {@code OrderService.allocatePayments}), então a gaveta fecha a conta em +entregue −
+     * troco − líquido = 0. Filtrar por {@code CONCLUIDO} devolveria o troco ao esperado no instante
+     * em que a venda fosse reembolsada, e a gaveta acusaria uma sobra do tamanho do troco.</p>
      */
     @Query("""
             SELECT COALESCE(SUM(o.changeAmount), 0)

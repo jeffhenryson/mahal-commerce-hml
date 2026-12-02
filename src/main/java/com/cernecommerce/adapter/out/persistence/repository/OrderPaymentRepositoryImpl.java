@@ -50,6 +50,8 @@ public class OrderPaymentRepositoryImpl implements OrderPaymentRepository {
         entity.setDueDate(payment.dueDate());
         entity.setRefundSessionId(payment.refundSessionId());
         entity.setCaptureSessionId(payment.captureSessionId());
+        entity.setRefundedFromMethod(payment.refundedFromMethod() == null ? null
+                : payment.refundedFromMethod().name());
         return toDomain(orderPaymentJpaRepository.save(entity));
     }
 
@@ -157,6 +159,7 @@ public class OrderPaymentRepositoryImpl implements OrderPaymentRepository {
                 e.getChannel() == null ? null : PaymentChannel.valueOf(e.getChannel()),
                 e.getProvider() == null ? null : PaymentProvider.valueOf(e.getProvider()),
                 e.getCorrectionId(), e.getOriginCorrectionId(), e.getCorrectedAt(), e.getCorrectedBy(),
-                e.getDueDate(), e.getRefundSessionId(), e.getCaptureSessionId());
+                e.getDueDate(), e.getRefundSessionId(), e.getCaptureSessionId(),
+                e.getRefundedFromMethod() == null ? null : PaymentMethod.valueOf(e.getRefundedFromMethod()));
     }
 }

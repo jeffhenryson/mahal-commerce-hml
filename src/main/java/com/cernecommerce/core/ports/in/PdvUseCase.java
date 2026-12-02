@@ -155,6 +155,15 @@ public interface PdvUseCase {
     List<PaymentTotal> getSessionPaymentTotals(Long sessionId);
 
     /**
+     * PDV UX parte 4 — o "Esperado no caixa" agora: a mesma conta do fechamento e do teto da sangria.
+     * A prévia do reembolso e da troca mostra o antes e o depois dele.
+     *
+     * @throws com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionNotFoundException
+     *         se a sessão não existir
+     */
+    BigDecimal getExpectedCash(Long sessionId);
+
+    /**
      * PDV-F038 — o resumo do fechamento: os totais por forma de pagamento e o total vendido, que é
      * a soma dos líquidos de todas as formas. O marcado (fiado, CRM-F010) vem à parte, fora do
      * total, porque o dinheiro ainda não entrou. Serve de prévia antes de fechar e de relatório

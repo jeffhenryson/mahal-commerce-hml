@@ -139,13 +139,21 @@ public interface OrderUseCase {
      * @param restock  sem {@code items}: se a mercadoria volta ao estoque (o padrão de sempre) ou fica
      *                 com o cliente
      * @param items    vazio = estorna tudo o que ainda não foi estornado; preenchido = só essas unidades
+     * @param refundMethod PDV UX parte 4 — {@code ORIGINAL} (padrão) ou {@code DINHEIRO} pela gaveta
      */
     record RefundCommand(String reason, boolean restock, List<RefundItemLot> itemLots,
-            List<RefundItemCommand> items) {
+            List<RefundItemCommand> items, com.cernecommerce.core.domain.model.pedido.RefundMethod refundMethod) {
 
         public RefundCommand {
             itemLots = itemLots == null ? List.of() : List.copyOf(itemLots);
             items = items == null ? List.of() : List.copyOf(items);
+            refundMethod = refundMethod == null ? com.cernecommerce.core.domain.model.pedido.RefundMethod.ORIGINAL
+                    : refundMethod;
+        }
+
+        public RefundCommand(String reason, boolean restock, List<RefundItemLot> itemLots,
+                List<RefundItemCommand> items) {
+            this(reason, restock, itemLots, items, null);
         }
     }
 
@@ -237,6 +245,62 @@ public interface OrderUseCase {
     /** Resultado de {@link #exchangeItem}: o pedido com o item novo e a troca registrada (para a auditoria). */
     record ExchangeResult(Order order, com.cernecommerce.core.domain.model.pedido.OrderItemExchange exchange) {
     }
+
+    /**
+     * PDV UX parte 4 — vincula ou troca o cliente do pedido depois da venda, sem limite de tempo nem de
+     * caixa. Pedido pago: o cashback que ele gerou sai do cliente anterior e entra no novo, na mesma
+     * transação. Mesmo cliente: devolve o pedido sem mudar nada ({@code link} nulo).
+     *
+     * @throws com.cernecommerce.core.domain.exception.pedido.OrderNotEligibleException pedido CANCELADO ou
+     *         REEMBOLSADO, com parte MARCADA, ou que resgatou cashback do cliente anterior
+     * @throws com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException o cliente
+     *         anterior já resgatou o cashback deste pedido
+     * @throws com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException cliente inexistente
+     */
+    CustomerLinkResult linkCustomer(Long orderId, Long customerId, String username);
+
+    /** O pedido depois do vínculo e a linha de histórico gravada (nula quando nada mudou). */
+    record CustomerLinkResult(Order order, com.cernecommerce.core.domain.model.pedido.OrderCustomerLink link) {
+    }
+
+    /**
+     * PDV UX parte 4 — prévia do estorno: o mesmo cálculo de {@link #refundOrder}, sem gravar nada, com os
+     * mesmos erros. O {@code reason} não é usado.
+     */
+    OperationPreview previewRefund(Long orderId, RefundCommand command, String username, boolean ownSessionOnly);
+
+    /** PDV UX parte 4 — prévia da troca: o mesmo cálculo de {@link #exchangeItem}, sem gravar nada. */
+    OperationPreview previewExchange(Long orderId, ExchangeCommand command, String username);
+
+    /**
+     * O que um estorno ou uma troca faria com o dinheiro.
+     *
+     * @param itemsAmount        itens estornados (reembolso) ou que saem do pedido (troca)
+     * @param newItemsAmount     só troca: itens que entram; zero no reembolso
+     * @param cashbackReversed   cashback do cliente que seria estornado (0 sem cliente)
+     * @param amountToCustomer   o que a loja devolve
+     * @param amountFromCustomer o que o cliente paga (troca mais cara)
+     * @param allocations        por onde o dinheiro sai/entra; no reembolso rateado, uma por forma
+     * @param sessionId          caixa aberto de quem opera; nulo sem caixa
+     * @param drawerDelta        o quanto o esperado da gaveta muda (negativo: sai)
+     */
+    record OperationPreview(java.math.BigDecimal itemsAmount, java.math.BigDecimal newItemsAmount,
+            java.math.BigDecimal cashbackReversed, java.math.BigDecimal amountToCustomer,
+            java.math.BigDecimal amountFromCustomer, List<PreviewAllocation> allocations, Long sessionId,
+            java.math.BigDecimal drawerDelta) {
+    }
+
+    /**
+     * Uma forma por onde o dinheiro passa. {@code destination}: {@code GAVETA} (dinheiro), a operadora
+     * da cobrança ({@code CIELO}/{@code INFINITYPAY}) ou {@code OUTRO} (sem operadora, ou marcado).
+     */
+    record PreviewAllocation(com.cernecommerce.core.domain.model.pagamento.PaymentMethod method,
+            String destination, java.math.BigDecimal amount) {
+    }
+
+    /** O vínculo de cliente mais recente do pedido, para o "vinculado por X em" do detalhe. */
+    java.util.Optional<com.cernecommerce.core.domain.model.pedido.OrderCustomerLink> getLatestCustomerLink(
+            Long orderId);
 
     /**
      * Corrige a forma de pagamento de um pedido sem perder o registro do erro (PDV-F030).

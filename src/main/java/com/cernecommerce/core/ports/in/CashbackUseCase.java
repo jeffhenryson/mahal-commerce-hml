@@ -135,6 +135,23 @@ public interface CashbackUseCase {
     void reverseEarningsForOrderItems(Order order, java.util.Collection<Long> orderItemIds);
 
     /**
+     * PDV UX parte 4 — o pedido pago muda de cliente. Estorna os ganhos {@code EARNED} ativos do pedido
+     * (do cliente anterior) e credita {@code newCustomerId} pelas mesmas regras da venda: cliente
+     * oficial, sem desconto do chefe, âncora em {@code paidAt}, fração paga. Os itens de
+     * {@code excludedItemIds} (já zerados por estorno) ficam de fora. Tudo na transação de quem chama.
+     *
+     * @throws com.cernecommerce.core.domain.exception.cashback.CashbackAlreadyUsedException se parte de
+     *         algum ganho a estornar já foi resgatada — nada é alterado
+     */
+    /**
+     * PDV UX parte 4 — quanto de cashback um estorno reverteria, sem reverter: a soma dos {@code EARNED}
+     * ativos do pedido, de todos ({@code orderItemIds} nulo, estorno total) ou só dos itens informados.
+     */
+    java.math.BigDecimal previewReversal(Order order, java.util.Collection<Long> orderItemIds);
+
+    void transferEarningsForOrder(Order order, Long newCustomerId, java.util.Collection<Long> excludedItemIds);
+
+    /**
      * Saldo do cliente: disponível, pendente (em carência) e a expirar em breve.
      *
      * @throws com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException se o cliente

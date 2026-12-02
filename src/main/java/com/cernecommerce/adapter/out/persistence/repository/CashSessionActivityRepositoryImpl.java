@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 @Transactional
@@ -36,6 +37,12 @@ public class CashSessionActivityRepositoryImpl implements CashSessionActivityRep
     public List<CashSessionActivity> findBySessionId(Long sessionId) {
         return jpaRepository.findBySessionIdOrderByCreatedAtDescIdDesc(sessionId).stream()
                 .map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<CashSessionActivity> findFirstBySessionIdAndType(Long sessionId, CashSessionActivityType type) {
+        return jpaRepository.findFirstBySessionIdAndTypeOrderByIdAsc(sessionId, type.name()).map(this::toDomain);
     }
 
     private CashSessionActivity toDomain(CashSessionActivityEntity e) {

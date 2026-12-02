@@ -11,11 +11,11 @@ import lombok.Data;
 public class CashSessionActivityRequest {
 
     @NotNull
-    @Schema(description = "O que foi feito. OUTRO exige note.", example = "TROCAR_DINHEIRO")
+    @Schema(description = "O que foi feito. OUTRO e FECHAMENTO_CAIXA exigem note.", example = "TROCAR_DINHEIRO")
     private CashSessionActivityType type;
 
     @Size(max = 280)
-    @Schema(description = "Observação livre; obrigatória quando type = OUTRO.",
+    @Schema(description = "Observação livre; obrigatória quando type = OUTRO ou FECHAMENTO_CAIXA.",
             example = "Troquei 2 notas de 100 no mercado")
     private String note;
 }

@@ -159,6 +159,8 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         ORDER_STATUS_CHANGED, ORDER_CANCELLED, ORDER_REFUNDED, ORDER_PAYMENT_CORRECTED,
         // PED-F006 — troca de item: devolve um item e entrega outro no mesmo pedido.
         ORDER_ITEM_EXCHANGED,
+        // PDV UX parte 4 — cliente vinculado ou trocado depois da venda.
+        ORDER_CUSTOMER_LINKED,
         RECEIVABLE_CREATED, RECEIVABLE_PAID, RECEIVABLE_DUE_DATE_CHANGED, RECEIVABLE_CANCELLED,
         // V173 — estorno de um recebimento de marcado lançado por engano (caixa 62).
         RECEIVABLE_PAYMENT_REVERSED,

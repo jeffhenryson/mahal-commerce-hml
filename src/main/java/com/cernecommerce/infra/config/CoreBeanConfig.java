@@ -6,6 +6,7 @@ import com.cernecommerce.core.ports.out.pedido.PromotionStatsQuery;
 import com.cernecommerce.core.service.QuantityPromotionService;
 import com.cernecommerce.core.ports.out.pedido.OrderItemRefundRepository;
 import com.cernecommerce.core.ports.out.pedido.OrderItemExchangeRepository;
+import com.cernecommerce.core.ports.out.pedido.OrderCustomerLinkRepository;
 import com.cernecommerce.core.service.CashSessionActivityService;
 import com.cernecommerce.core.service.OffSystemReceiptService;
 import com.cernecommerce.core.ports.out.pdv.CashSessionActivityRepository;
@@ -371,10 +372,14 @@ class CoreBeanConfig {
             // PED-F004 — as unidades já estornadas, que limitam o próximo estorno.
             OrderItemRefundRepository orderItemRefundRepository,
             // PED-F006 — histórico das trocas de item.
-            OrderItemExchangeRepository orderItemExchangeRepository) {
+            OrderItemExchangeRepository orderItemExchangeRepository,
+            // PDV UX parte 4 — vincular/trocar o cliente do pedido.
+            CustomerRepository customerRepository,
+            OrderCustomerLinkRepository orderCustomerLinkRepository) {
         return new OrderService(orderRepository, estoqueUseCase, orderPaymentRepository, cashbackUseCase,
                 cashRegisterRepository, orderPaymentCorrectionRepository, receivableUseCase,
-                orderItemRefundRepository, orderItemExchangeRepository);
+                orderItemRefundRepository, orderItemExchangeRepository, customerRepository,
+                orderCustomerLinkRepository);
     }
 
     @Bean
