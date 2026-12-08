@@ -40,6 +40,7 @@ public class AssistenteConsultasJdbc implements AssistenteConsultasQuery {
                 + " FROM order_item oi JOIN sales_order o ON o.id = oi.order_id"
                 + PRODUTO_DO_SKU.formatted("oi.sku")
                 + " WHERE o.sold_at >= ? AND o.sold_at <= ? AND o.status IN " + STATUS_RECEITA
+                + VendaTeste.sql("o.id")
                 + " GROUP BY COALESCE(p.category, pv.category)"
                 + " ORDER BY " + (porQuantidade ? "quantidade" : "receita") + " DESC"
                 + " LIMIT ?";
@@ -69,6 +70,7 @@ public class AssistenteConsultasJdbc implements AssistenteConsultasQuery {
         String sql = "SELECT c.id, c.nome, MAX(o.sold_at) AS ultima, COUNT(o.id)"
                 + " FROM customers c JOIN sales_order o ON o.customer_id = c.id"
                 + " WHERE o.status IN " + STATUS_RECEITA
+                + VendaTeste.sql("o.id")
                 + " AND c.anonymized_at IS NULL"
                 + " GROUP BY c.id, c.nome"
                 + " HAVING MAX(o.sold_at) < ?"

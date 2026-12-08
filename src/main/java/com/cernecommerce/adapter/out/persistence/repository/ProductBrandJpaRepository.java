@@ -4,6 +4,7 @@ import com.cernecommerce.adapter.out.persistence.entity.ProductBrandEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,4 +25,9 @@ public interface ProductBrandJpaRepository extends JpaRepository<ProductBrandEnt
     Page<ProductBrandEntity> search(@Param("search") String search, Pageable pageable);
 
     List<ProductBrandEntity> findByActiveTrueOrderByNameAsc();
+
+    /** EST-F057 — itens de kit pré-montado repontados antes de apagar a marca de origem na mesclagem. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "UPDATE kit_item SET brand_id = :targetId WHERE brand_id = :sourceId", nativeQuery = true)
+    int reassignKitItems(@Param("sourceId") Long sourceId, @Param("targetId") Long targetId);
 }

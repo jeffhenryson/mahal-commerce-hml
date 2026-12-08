@@ -81,6 +81,13 @@ public class ProductResponseDTO {
     /** Testador/amostra, distinto de produto padrão da Mahal. */
     private boolean sampleProduct;
 
+    /**
+     * V219 — Produto teste (sai dos indicadores). Preenchido no detalhe ({@code GET /estoque/products/{sku}})
+     * e na resposta do PATCH; nas listagens vem nulo — a lista dos marcados é
+     * {@code GET /estoque/products/produto-teste}.
+     */
+    private Boolean testProduct;
+
     /** Elegível a entrar como componente de kit. */
     private boolean kitComponentEligible;
 

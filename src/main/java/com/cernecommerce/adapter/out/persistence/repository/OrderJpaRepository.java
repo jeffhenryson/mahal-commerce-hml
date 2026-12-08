@@ -129,7 +129,7 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
     // findFiltered, mas isso reintroduziu o bug do bytea (ver nota acima) mesmo sem nulo
     // envolvido — o problema é do CAST sobre parâmetro em si, não da nulidade.
 
-    /** Distribuição completa por status — sem filtro de receita, é a contagem de tudo no período. */
+    /** Distribuição completa por status — sem filtro de receita, é a contagem de tudo no período (fora venda de teste, V219). */
     @Query("""
             SELECT o.status AS status, COUNT(o) AS count
             FROM OrderEntity o
@@ -139,6 +139,7 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
               AND (:warehouseCode IS NULL OR o.warehouseCode = :warehouseCode)
               AND o.createdAt >= :from
               AND o.createdAt <= :to
+            """ + VendaTeste.JPQL_O + """
             GROUP BY o.status
             """)
     List<StatusCountProjection> countByStatus(@Param("channel") String channel,
@@ -164,6 +165,7 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
             """)
     HeaderTotalsProjection findRevenueTotals(@Param("channel") String channel,
             @Param("status") String status, @Param("customerId") Long customerId,
@@ -180,6 +182,7 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
             GROUP BY o.channel
             """)
     List<ChannelRevenueProjection> findRevenueByChannel(@Param("channel") String channel,
@@ -202,6 +205,7 @@ public interface OrderJpaRepository extends JpaRepository<OrderEntity, Long>,
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
             """)
     List<Object[]> findPaidInstantsAndAmounts(@Param("channel") String channel,
             @Param("status") String status, @Param("customerId") Long customerId,

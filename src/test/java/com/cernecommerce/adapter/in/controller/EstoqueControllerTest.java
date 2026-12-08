@@ -340,7 +340,7 @@ public class EstoqueControllerTest {
         Product atualizado = product("RASC-001");
         when(estoqueUseCase.updateProduct(eq("RASC-001"), any(), any(), any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
-                eq(ProductStatus.ATIVO), any(), any())).thenReturn(atualizado);
+                eq(ProductStatus.ATIVO), any(), any(), any())).thenReturn(atualizado);
 
         mockMvc.perform(patch("/estoque/products/RASC-001")
                         .principal(AUTH)
@@ -1944,7 +1944,7 @@ public class EstoqueControllerTest {
     void updateProduct_returns_200_withUpdatedBody() throws Exception {
         when(estoqueUseCase.updateProduct("NARG-001", "Narguilé Aladin 2.0", null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null,
-                EstoqueUseCase.TableSessionCommand.EMPTY))
+                EstoqueUseCase.TableSessionCommand.EMPTY, null))
                 .thenReturn(Product.of(1L, "NARG-001", "Narguilé Aladin 2.0", "narguile", true, List.of()));
 
         mockMvc.perform(patch("/estoque/products/NARG-001")
@@ -1957,14 +1957,14 @@ public class EstoqueControllerTest {
 
         verify(estoqueUseCase).updateProduct("NARG-001", "Narguilé Aladin 2.0", null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null,
-                EstoqueUseCase.TableSessionCommand.EMPTY);
+                EstoqueUseCase.TableSessionCommand.EMPTY, null);
     }
 
     /** Corpo vazio é um no-op válido: nenhum campo veio, nada muda. */
     @Test
     void updateProduct_comCorpoVazio_naoAlteraNada() throws Exception {
         when(estoqueUseCase.updateProduct("NARG-001", null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, EstoqueUseCase.TableSessionCommand.EMPTY))
+                null, null, null, null, null, null, null, null, null, EstoqueUseCase.TableSessionCommand.EMPTY, null))
                 .thenReturn(product("NARG-001"));
 
         mockMvc.perform(patch("/estoque/products/NARG-001")
@@ -1974,13 +1974,13 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk());
 
         verify(estoqueUseCase).updateProduct("NARG-001", null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, EstoqueUseCase.TableSessionCommand.EMPTY);
+                null, null, null, null, null, null, null, null, null, null, EstoqueUseCase.TableSessionCommand.EMPTY, null);
     }
 
     @Test
     void updateProduct_skuInexistente_returns_404() throws Exception {
         when(estoqueUseCase.updateProduct(eq("SKU-FANTASMA"), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new ProductNotFoundException("SKU-FANTASMA"));
 
         mockMvc.perform(patch("/estoque/products/SKU-FANTASMA")
@@ -2047,7 +2047,7 @@ public class EstoqueControllerTest {
     @Test
     void updateProduct_comPricing_repassaOBlocoAoUseCase() throws Exception {
         when(estoqueUseCase.updateProduct(eq("NARG-001"), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Product.of(1L, "NARG-001", "Narguile", "narguile", true, List.of(),
                         Pricing.of(new BigDecimal("60.00"), new BigDecimal("80"), new BigDecimal("79.90"))));
 
@@ -2060,7 +2060,7 @@ public class EstoqueControllerTest {
 
         ArgumentCaptor<Pricing> captor = ArgumentCaptor.forClass(Pricing.class);
         verify(estoqueUseCase).updateProduct(eq("NARG-001"), any(), any(), captor.capture(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertThat(captor.getValue().costPrice()).isEqualByComparingTo("60.00");
         assertThat(captor.getValue().markupPercent()).as("campo ausente vira nulo = manter").isNull();
     }
@@ -2168,7 +2168,7 @@ public class EstoqueControllerTest {
                 Pricing.empty(), ProductType.SIMPLES, false, null, null, false, true, "Nova descrição",
                 "http://video.mp4", List.of("http://img1.png"));
         when(estoqueUseCase.updateProduct(eq("NARG-001"), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(updated);
 
         mockMvc.perform(patch("/estoque/products/NARG-001")
@@ -2184,7 +2184,7 @@ public class EstoqueControllerTest {
 
         verify(estoqueUseCase).updateProduct(eq("NARG-001"), any(), any(), any(), any(), any(), any(), eq(true),
                 eq("Nova descrição"), eq("http://video.mp4"), eq(List.of("http://img1.png")), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -2698,7 +2698,7 @@ public class EstoqueControllerTest {
     void updateProduct_atributosAusentes_chegamComoNullEnaoComoListaVazia() throws Exception {
         // A diferença é o que separa "não mexer" de "apagar todos".
         when(estoqueUseCase.updateProduct(anyString(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(product("ATR-003"));
 
         mockMvc.perform(patch("/estoque/products/ATR-003")
@@ -2708,13 +2708,13 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk());
 
         verify(estoqueUseCase).updateProduct(eq("ATR-003"), eq("Novo Nome"), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void updateProduct_atributosComListaVazia_chegamComoListaVaziaParaLimpar() throws Exception {
         when(estoqueUseCase.updateProduct(anyString(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(product("ATR-004"));
 
         mockMvc.perform(patch("/estoque/products/ATR-004")
@@ -2725,7 +2725,7 @@ public class EstoqueControllerTest {
 
         ArgumentCaptor<List<ProductAttribute>> captor = ArgumentCaptor.forClass(List.class);
         verify(estoqueUseCase).updateProduct(anyString(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), captor.capture(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), captor.capture(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertThat(captor.getValue()).isNotNull().isEmpty();
     }
 
@@ -2876,7 +2876,7 @@ public class EstoqueControllerTest {
     void updateVariant_returns_200() throws Exception {
         Product updated = Product.of(1L, "GRADE-003", "Essência", "essencia", true,
                 List.of(ProductVariant.of(1L, "GRADE-003-A", List.of(), false)));
-        when(estoqueUseCase.updateVariant(eq("GRADE-003"), eq("GRADE-003-A"), eq(false), any(), any(), any()))
+        when(estoqueUseCase.updateVariant(eq("GRADE-003"), eq("GRADE-003-A"), eq(false), any(), any(), any(), any()))
                 .thenReturn(updated);
 
         mockMvc.perform(patch("/estoque/products/GRADE-003/variants/GRADE-003-A")
@@ -2889,7 +2889,7 @@ public class EstoqueControllerTest {
 
     @Test
     void updateVariant_variacaoNaoEncontrada_returns_404() throws Exception {
-        when(estoqueUseCase.updateVariant(eq("GRADE-004"), eq("GRADE-004-FANTASMA"), any(), any(), any(), any()))
+        when(estoqueUseCase.updateVariant(eq("GRADE-004"), eq("GRADE-004-FANTASMA"), any(), any(), any(), any(), any()))
                 .thenThrow(new ProductVariantNotFoundException("GRADE-004", "GRADE-004-FANTASMA"));
 
         mockMvc.perform(patch("/estoque/products/GRADE-004/variants/GRADE-004-FANTASMA")
@@ -2902,7 +2902,7 @@ public class EstoqueControllerTest {
 
     @Test
     void updateVariant_corpoVazio_naoAlteraNadaERepassaTudoNulo() throws Exception {
-        when(estoqueUseCase.updateVariant(eq("GRADE-005"), eq("GRADE-005-A"), isNull(), isNull(), isNull(), isNull()))
+        when(estoqueUseCase.updateVariant(eq("GRADE-005"), eq("GRADE-005-A"), isNull(), isNull(), isNull(), isNull(), any()))
                 .thenReturn(Product.of(1L, "GRADE-005", "Essência", "essencia", true,
                         List.of(ProductVariant.of(1L, "GRADE-005-A", List.of(), true))));
 
@@ -2918,7 +2918,7 @@ public class EstoqueControllerTest {
 
     @Test
     void createCategory_returns_201_comLocationEBody() throws Exception {
-        when(estoqueUseCase.createCategory("Narguilé", true, 3, false, false, null))
+        when(estoqueUseCase.createCategory("Narguilé", true, 3, false, false, null, false))
                 .thenReturn(Category.of(7L, "Narguilé", true, 3, true));
 
         mockMvc.perform(post("/estoque/categories")
@@ -2937,7 +2937,7 @@ public class EstoqueControllerTest {
     /** PDV-F045 — a marcação de cigarros vai na criação e volta no corpo. */
     @Test
     void createCategory_deCigarros_passaAMarcacao_eDevolveNoCorpo() throws Exception {
-        when(estoqueUseCase.createCategory("Cigarros", false, 0, true, false, null))
+        when(estoqueUseCase.createCategory("Cigarros", false, 0, true, false, null, false))
                 .thenReturn(Category.of(8L, "Cigarros", false, 0, true, true));
 
         mockMvc.perform(post("/estoque/categories")
@@ -2950,7 +2950,7 @@ public class EstoqueControllerTest {
 
     @Test
     void updateCategory_cigarette_chegaExplicito_eAusenteChegaNull() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Category.of(7L, "Cigarros", false, 0, true, false));
 
         mockMvc.perform(patch("/estoque/categories/7")
@@ -2960,13 +2960,13 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cigarette").value(false));
 
-        verify(estoqueUseCase).updateCategory(7L, null, null, null, false, null, null);
+        verify(estoqueUseCase).updateCategory(7L, null, null, null, false, null, null, null);
     }
 
     /** Cashback × desconto do chefe — a marcação de fora dos benefícios vai na criação e volta no corpo. */
     @Test
     void createCategory_foraDosBeneficios_passaAMarcacao_eDevolveNoCorpo() throws Exception {
-        when(estoqueUseCase.createCategory("Palheiros", false, 0, false, true, null))
+        when(estoqueUseCase.createCategory("Palheiros", false, 0, false, true, null, false))
                 .thenReturn(Category.of(9L, "Palheiros", false, 0, true, false, true));
 
         mockMvc.perform(post("/estoque/categories")
@@ -2981,7 +2981,7 @@ public class EstoqueControllerTest {
     /** Omitido no PATCH não muda (chega null); explícito chega como veio. */
     @Test
     void updateCategory_cashbackExcluded_chegaExplicito_eAusenteChegaNull() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Category.of(7L, "Cigarros", false, 0, true, true, true));
 
         mockMvc.perform(patch("/estoque/categories/7")
@@ -2991,12 +2991,12 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cashbackExcluded").value(true));
 
-        verify(estoqueUseCase).updateCategory(7L, null, null, null, null, true, null);
+        verify(estoqueUseCase).updateCategory(7L, null, null, null, null, true, null, null);
     }
 
     @Test
     void createCategory_nomeDuplicado_returns_409() throws Exception {
-        when(estoqueUseCase.createCategory(anyString(), anyBoolean(), anyInt(), anyBoolean(), anyBoolean(), any()))
+        when(estoqueUseCase.createCategory(anyString(), anyBoolean(), anyInt(), anyBoolean(), anyBoolean(), any(), anyBoolean()))
                 .thenThrow(new DuplicateCategoryNameException("Narguilé"));
 
         mockMvc.perform(post("/estoque/categories")
@@ -3031,7 +3031,7 @@ public class EstoqueControllerTest {
 
     @Test
     void updateCategory_camposAusentes_chegamComoNull() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Category.of(7L, "Narguilé", false, 0, true));
 
         mockMvc.perform(patch("/estoque/categories/7")
@@ -3041,12 +3041,12 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk());
 
         // name e displayOrder nulos = "não mexer"; featured explícito troca.
-        verify(estoqueUseCase).updateCategory(7L, null, true, null, null, null, null);
+        verify(estoqueUseCase).updateCategory(7L, null, true, null, null, null, null, null);
     }
 
     @Test
     void updateCategory_idInexistente_returns_404() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(99L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(99L), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new CategoryNotFoundException(99L));
 
         mockMvc.perform(patch("/estoque/categories/99")
@@ -3072,7 +3072,7 @@ public class EstoqueControllerTest {
 
     @Test
     void listCategories_returns_200_paginado() throws Exception {
-        when(estoqueUseCase.listCategories(0, 20)).thenReturn(new PageResult<>(
+        when(estoqueUseCase.listCategories(null, 0, 20)).thenReturn(new PageResult<>(
                 List.of(Category.of(7L, "Narguilé", true, 0, true)), 0, 20, 1L, 1));
 
         mockMvc.perform(get("/estoque/categories").principal(AUTH))
@@ -3087,7 +3087,7 @@ public class EstoqueControllerTest {
 
     @Test
     void createCategory_comCor_repassaAoUseCase_eDevolveEmMaiusculo() throws Exception {
-        when(estoqueUseCase.createCategory("Essências", false, 0, false, false, "#f5b638"))
+        when(estoqueUseCase.createCategory("Essências", false, 0, false, false, "#f5b638", false))
                 .thenReturn(Category.of(10L, "Essências", false, 0, true, false, false, "#f5b638"));
 
         mockMvc.perform(post("/estoque/categories")
@@ -3100,7 +3100,7 @@ public class EstoqueControllerTest {
 
     @Test
     void createCategory_semCor_devolveAChaveColorNula() throws Exception {
-        when(estoqueUseCase.createCategory("Narguilé", false, 0, false, false, null))
+        when(estoqueUseCase.createCategory("Narguilé", false, 0, false, false, null, false))
                 .thenReturn(Category.of(7L, "Narguilé", false, 0, true));
 
         mockMvc.perform(post("/estoque/categories")
@@ -3138,7 +3138,7 @@ public class EstoqueControllerTest {
 
     @Test
     void updateCategory_semCor_chegaNull_paraNaoMexer() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Category.of(7L, "Narguilé", true, 0, true, false, false, "#F5B638"));
 
         mockMvc.perform(patch("/estoque/categories/7")
@@ -3148,12 +3148,12 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.color").value("#F5B638"));
 
-        verify(estoqueUseCase).updateCategory(7L, null, true, null, null, null, null);
+        verify(estoqueUseCase).updateCategory(7L, null, true, null, null, null, null, null);
     }
 
     @Test
     void updateCategory_corVazia_chegaVazia_paraRemover() throws Exception {
-        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any()))
+        when(estoqueUseCase.updateCategory(eq(7L), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Category.of(7L, "Narguilé", false, 0, true));
 
         mockMvc.perform(patch("/estoque/categories/7")
@@ -3163,7 +3163,7 @@ public class EstoqueControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.color").value(org.hamcrest.Matchers.nullValue()));
 
-        verify(estoqueUseCase).updateCategory(7L, null, null, null, null, null, "");
+        verify(estoqueUseCase).updateCategory(7L, null, null, null, null, null, "", null);
     }
 
     // ===== Marcas do catálogo =====
@@ -3641,5 +3641,125 @@ public class EstoqueControllerTest {
                 .andExpect(status().isCreated());
 
         verify(estoqueUseCase, never()).requireNotArchived(any());
+    }
+
+    // ===== Catálogo UX (EST-F055 a EST-F060) =====
+
+    @Test
+    void listCategories_comSearch_repassaAoUseCase() throws Exception {
+        when(estoqueUseCase.listCategories("essen", 0, 20)).thenReturn(new PageResult<>(
+                List.of(Category.of(7L, "Essências", false, 0, true, false, false, null, true)), 0, 20, 1L, 1));
+
+        mockMvc.perform(get("/estoque/categories").param("search", "essen").principal(AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].essencia").value(true));
+    }
+
+    @Test
+    void createCategory_comEssencia_repassaAoUseCase() throws Exception {
+        when(estoqueUseCase.createCategory("Essências", false, 0, false, false, null, true))
+                .thenReturn(Category.of(9L, "Essências", false, 0, true, false, false, null, true));
+
+        mockMvc.perform(post("/estoque/categories")
+                        .principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Essências\",\"essencia\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.essencia").value(true));
+    }
+
+    @Test
+    void mergeCategory_returns_200_comProdutosMovidos() throws Exception {
+        when(estoqueUseCase.mergeCategory(3L, 7L, "admin")).thenReturn(12);
+
+        mockMvc.perform(post("/estoque/categories/3/merge-into/7").principal(AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.produtosMovidos").value(12));
+    }
+
+    @Test
+    void mergeCategory_nelaMesma_returns_409() throws Exception {
+        when(estoqueUseCase.mergeCategory(3L, 3L, "admin")).thenThrow(
+                new com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException(
+                        com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException.Kind.CATEGORY, 3L));
+
+        mockMvc.perform(post("/estoque/categories/3/merge-into/3").principal(AUTH))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("CATEGORY_MERGE_SAME"));
+    }
+
+    @Test
+    void mergeBrand_inexistente_returns_404() throws Exception {
+        when(estoqueUseCase.mergeBrand(3L, 99L, "admin")).thenThrow(new BrandNotFoundException(99L));
+
+        mockMvc.perform(post("/estoque/brands/3/merge-into/99").principal(AUTH))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("BRAND_NOT_FOUND"));
+    }
+
+    @Test
+    void availability_ocupadoPorArquivado_eBarcodeLivre() throws Exception {
+        when(estoqueUseCase.checkAvailability("ESS-01-A", "7891234567890")).thenReturn(
+                new com.cernecommerce.core.domain.model.estoque.ProductAvailability(
+                        com.cernecommerce.core.domain.model.estoque.ProductAvailability.Check.ocupado(
+                                new com.cernecommerce.core.domain.model.estoque.ProductAvailability.UsedBy(
+                                        "ESS-01-A", "Essência", true)),
+                        com.cernecommerce.core.domain.model.estoque.ProductAvailability.Check.livre()));
+
+        mockMvc.perform(get("/estoque/products/availability")
+                        .param("sku", "ESS-01-A").param("barcode", "7891234567890").principal(AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sku.livre").value(false))
+                .andExpect(jsonPath("$.sku.usadoPor.sku").value("ESS-01-A"))
+                .andExpect(jsonPath("$.sku.usadoPor.arquivado").value(true))
+                .andExpect(jsonPath("$.barcode.livre").value(true))
+                .andExpect(jsonPath("$.barcode.usadoPor").doesNotExist());
+    }
+
+    @Test
+    void availability_semParametros_returns_400() throws Exception {
+        mockMvc.perform(get("/estoque/products/availability").principal(AUTH))
+                .andExpect(status().isBadRequest());
+        verify(estoqueUseCase, never()).checkAvailability(any(), any());
+    }
+
+    @Test
+    void updateVariant_barcodeEImagemVazios_chegamAoUseCase() throws Exception {
+        when(estoqueUseCase.updateVariant(eq("GRADE-006"), eq("GRADE-006-A"), any(), any(), any(), eq(""), eq("")))
+                .thenReturn(product("GRADE-006"));
+
+        mockMvc.perform(patch("/estoque/products/GRADE-006/variants/GRADE-006-A")
+                        .principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"barcode\":\"\",\"imageUrl\":\"\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void updateProduct_type_chegaAoUseCase() throws Exception {
+        when(estoqueUseCase.updateProduct(eq("PINCA-01"), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                eq(ProductType.USO_SALAO))).thenReturn(product("PINCA-01"));
+
+        mockMvc.perform(patch("/estoque/products/PINCA-01")
+                        .principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"USO_SALAO\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void updateProduct_typeKit_returns_422() throws Exception {
+        when(estoqueUseCase.updateProduct(eq("PINCA-02"), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new com.cernecommerce.core.domain.exception.estoque.ProductTypeChangeInvalidException(
+                        "PINCA-02", ProductType.SIMPLES, ProductType.KIT));
+
+        mockMvc.perform(patch("/estoque/products/PINCA-02")
+                        .principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"KIT\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("PRODUCT_TYPE_CHANGE_INVALID"));
     }
 }

@@ -24,6 +24,9 @@ public class CategoryResponseDTO {
     /** V197 — fora dos benefícios: sem cashback, sem resgate e sem desconto do chefe. */
     private boolean cashbackExcluded;
 
+    /** EST-F060 — categoria de essências (marcada no cadastro; antes o front decidia pelo nome). */
+    private boolean essencia;
+
     /**
      * V205 — cor no PDV, "#RRGGBB" em maiúsculo, ou nula (card neutro). A chave sai sempre, mesmo
      * nula: o front usa a presença dela para saber que o backend suporta cor. Não pôr NON_NULL.

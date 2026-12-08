@@ -191,6 +191,40 @@ class OrderReportRepositoryIT {
     }
 
     @Test
+    void findTopProducts_sessaoApareceComNomeLegivelESeparaPorKind() {
+        saveProduct("CARV-001", "Carvão em Barra");
+        Pricing sessao = Pricing.of(new BigDecimal("20.00"), null, new BigDecimal("60.00"));
+        orderRepository.save(Order.openBalcao(1L, "LOJA-01", null, List.of(
+                        OrderItem.fromCatalog("SESS-2", BigDecimal.ONE, sessao, null, "Sessão Premium + vaso grande"),
+                        OrderItem.fromCatalog("CARV-001", BigDecimal.ONE,
+                                Pricing.of(new BigDecimal("10.00"), null, new BigDecimal("22.00")), null)))
+                .concluded(orderRepository.nextOrderNumber(), null, Instant.now()));
+        orderRepository.save(Order.openBalcao(1L, "LOJA-01", null, List.of(
+                        OrderItem.fromCatalog("SESS-2", BigDecimal.ONE, sessao, null, "Sessão Premium")))
+                .concluded(orderRepository.nextOrderNumber(), null, Instant.now()));
+        flushAndClear();
+
+        Instant from = Instant.now().minusSeconds(3600);
+        Instant to = Instant.now().plusSeconds(3600);
+
+        List<OrderSummary.TopProduct> tudo = orderReportRepository.findTopProducts(null, null, null, from, to, 10,
+                false);
+        assertThat(tudo).extracting(OrderSummary.TopProduct::sku, OrderSummary.TopProduct::productName,
+                        OrderSummary.TopProduct::kind)
+                .containsExactly(
+                        tuple("SESS-2", "Sessão de narguilé · Premium", OrderSummary.TopProduct.Kind.SESSAO),
+                        tuple("CARV-001", "Carvão em Barra", OrderSummary.TopProduct.Kind.PRODUTO));
+        assertThat(tudo.get(0).quantitySold()).isEqualByComparingTo("2");
+
+        assertThat(orderReportRepository.findTopProducts(null, null, null, from, to, 10, false,
+                OrderSummary.TopProduct.Kind.SESSAO)).extracting(OrderSummary.TopProduct::sku)
+                .containsExactly("SESS-2");
+        assertThat(orderReportRepository.findTopProducts(null, null, null, from, to, 10, true,
+                OrderSummary.TopProduct.Kind.PRODUTO)).extracting(OrderSummary.TopProduct::sku)
+                .containsExactly("CARV-001");
+    }
+
+    @Test
     void summarize_returnsZeroedSummaryWhenNoOrdersInPeriod() {
         Instant from = Instant.now().minusSeconds(7200);
         Instant to = Instant.now().minusSeconds(3600);

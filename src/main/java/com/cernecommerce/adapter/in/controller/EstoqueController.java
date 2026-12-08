@@ -47,6 +47,8 @@ import com.cernecommerce.adapter.in.dtos.request.WarehouseRequest;
 import com.cernecommerce.adapter.in.dtos.response.BrandResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.CategoryResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.EstoqueSummaryResponseDTO;
+import com.cernecommerce.adapter.in.dtos.response.MergeResponseDTO;
+import com.cernecommerce.adapter.in.dtos.response.ProductAvailabilityResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.KitAvailabilityResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.KitComponentResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.LotIntegrityMismatchResponseDTO;
@@ -84,6 +86,7 @@ import com.cernecommerce.core.domain.model.estoque.MovementType;
 import com.cernecommerce.core.domain.model.estoque.OpenPackage;
 import com.cernecommerce.core.domain.model.estoque.OrphanSku;
 import com.cernecommerce.core.domain.model.estoque.Product;
+import com.cernecommerce.core.domain.model.estoque.ProductAvailability;
 import com.cernecommerce.core.domain.model.estoque.ProductFilter;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
 import com.cernecommerce.core.domain.model.estoque.ProductStatus;
@@ -104,6 +107,7 @@ import com.cernecommerce.core.ports.in.ComprasUseCase;
 import com.cernecommerce.core.ports.in.EstoqueUseCase;
 import com.cernecommerce.core.ports.in.ProductImageUseCase;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -114,6 +118,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -261,7 +266,87 @@ public class EstoqueController {
     @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
     public ResponseEntity<ProductResponseDTO> getProduct(
             @PathVariable @NotBlank @Size(min = 3, max = 50) String sku) {
-        return ResponseEntity.ok(converter.toResponse(estoqueUseCase.findProductBySku(sku)));
+        Product product = estoqueUseCase.findProductBySku(sku);
+        ProductResponseDTO dto = converter.toResponse(product);
+        dto.setTestProduct(estoqueUseCase.isTestProduct(product.sku()));
+        return ResponseEntity.ok(dto);
+    }
+
+    @Operation(summary = "Marca ou desmarca o produto como Produto teste (V219)",
+            description = "Pedido com qualquer item de Produto teste é **venda de teste** e sai de todos os "
+                    + "números de Indicadores e do Dashboard (faturamento, vendas, ticket, meta, rankings). "
+                    + "Calculado na consulta: vale também para o passado, e desmarcar devolve. O pedido continua "
+                    + "na lista de pedidos e no caixa. Só o SKU pai. Mudança real gera "
+                    + "`PRODUCT_TEST_FLAG_CHANGED`.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "404", description = "SKU (pai) não encontrado", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PutMapping("/products/{sku}/produto-teste")
+    @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_MANAGE')")
+    public ResponseEntity<TestProductResponse> setTestProduct(
+            @PathVariable @NotBlank @Size(min = 3, max = 50) String sku,
+            @Valid @RequestBody TestProductRequest request, Authentication authentication) {
+        aplicarProdutoTeste(sku, request.testProduct(), authentication);
+        return ResponseEntity.ok(new TestProductResponse(sku, request.testProduct()));
+    }
+
+    @Operation(summary = "SKUs marcados como Produto teste (V219)")
+    @GetMapping("/products/produto-teste")
+    @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
+    public ResponseEntity<List<String>> listTestProducts() {
+        return ResponseEntity.ok(estoqueUseCase.listTestProductSkus());
+    }
+
+    public record TestProductRequest(@NotNull Boolean testProduct) {
+    }
+
+    public record TestProductResponse(String sku, boolean testProduct) {
+    }
+
+    /** Grava a flag e audita só quando ela muda de fato. */
+    private void aplicarProdutoTeste(String sku, boolean testProduct, Authentication authentication) {
+        boolean anterior = estoqueUseCase.setTestProduct(sku, testProduct);
+        if (anterior != testProduct) {
+            publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_TEST_FLAG_CHANGED, authentication.getName(),
+                    Map.of("sku", sku, "testProduct", testProduct)));
+        }
+    }
+
+    @Operation(summary = "Verifica se SKU e/ou código de barras estão livres (EST-F058)",
+            description = "Considera produto, variação **e arquivados** — arquivado continua reservando "
+                    + "SKU e código de barras, e sem isto o operador só descobria no 409 do salvar. "
+                    + "Mande `sku`, `barcode` ou os dois; o que não foi mandado não vem na resposta. "
+                    + "`usadoPor.sku` é o SKU que usa o valor (o da variação, quando é ela) e "
+                    + "`usadoPor.nome` é o nome do produto.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "Nem `sku` nem `barcode` informados", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/products/availability")
+    @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
+    public ResponseEntity<ProductAvailabilityResponseDTO> checkProductAvailability(
+            @RequestParam(required = false) @Size(min = 1, max = 50) String sku,
+            @RequestParam(required = false) @Size(min = 1, max = 14) String barcode) {
+        String skuQuery = sku == null || sku.isBlank() ? null : sku.trim();
+        String barcodeQuery = barcode == null || barcode.isBlank() ? null : barcode.trim();
+        if (skuQuery == null && barcodeQuery == null) {
+            throw new IllegalArgumentException("informe sku e/ou barcode");
+        }
+        ProductAvailability result = estoqueUseCase.checkAvailability(skuQuery, barcodeQuery);
+        return ResponseEntity.ok(new ProductAvailabilityResponseDTO(
+                toAvailabilityItem(result.sku()), toAvailabilityItem(result.barcode())));
+    }
+
+    private static ProductAvailabilityResponseDTO.Item toAvailabilityItem(ProductAvailability.Check check) {
+        if (check == null) {
+            return null;
+        }
+        ProductAvailability.UsedBy usedBy = check.usedBy();
+        return new ProductAvailabilityResponseDTO.Item(check.free(), usedBy == null ? null
+                : new ProductAvailabilityResponseDTO.UsadoPor(usedBy.sku(), usedBy.name(), usedBy.archived()));
     }
 
     @Operation(summary = "Resolve um produto pelo código de barras",
@@ -293,8 +378,10 @@ public class EstoqueController {
     @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
     public ResponseEntity<PageResult<CategoryResponseDTO>> listCategories(
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        PageResult<Category> result = estoqueUseCase.listCategories(page, size);
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @Parameter(description = "EST-F060 — trecho do nome, sem diferenciar maiúsculas; vazio não filtra")
+            @RequestParam(required = false) @Size(max = 100) String search) {
+        PageResult<Category> result = estoqueUseCase.listCategories(search, page, size);
         List<Long> categoryIds = result.content().stream().map(Category::id).toList();
         Map<Long, Long> productCounts = estoqueUseCase.countProductsByCategoryIds(categoryIds);
         Map<Long, BigDecimal> averageMargins = estoqueUseCase.averageMarginPercentByCategoryIds(categoryIds);
@@ -321,6 +408,50 @@ public class EstoqueController {
     public ResponseEntity<Void> deleteCategory(@PathVariable Long id) {
         estoqueUseCase.deleteCategory(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "Mescla uma categoria em outra (EST-F057)",
+            description = "Move todos os produtos de `id` para `alvoId` (`categoryId` e o nome "
+                    + "denormalizado `category`), incluindo os legados sem vínculo cujo texto é o nome da "
+                    + "origem, sem diferenciar maiúsculas. Etapas de kit montável, itens de kit "
+                    + "pré-montado e pedidos de produto também passam para o alvo. Depois apaga `id`. "
+                    + "Os atributos da origem (cigarros, fora dos benefícios, essência, cor) não são "
+                    + "herdados, e taxa de cashback por categoria é pelo nome: a da origem deixa de casar. "
+                    + "Registra `CATEGORY_MERGED` na auditoria.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Mesclada"),
+            @ApiResponse(responseCode = "404", description = "Alguma das categorias não existe "
+                    + "(`CATEGORY_NOT_FOUND`)", content = @Content),
+            @ApiResponse(responseCode = "409", description = "`id` igual a `alvoId` (`CATEGORY_MERGE_SAME`)",
+                    content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/categories/{id}/merge-into/{alvoId}")
+    @PreAuthorize("hasAuthority('ESTOQUE_CATEGORY_MANAGE')")
+    public ResponseEntity<MergeResponseDTO> mergeCategory(@PathVariable Long id, @PathVariable Long alvoId,
+            Authentication authentication) {
+        return ResponseEntity.ok(new MergeResponseDTO(
+                estoqueUseCase.mergeCategory(id, alvoId, authentication.getName())));
+    }
+
+    @Operation(summary = "Mescla uma marca em outra (EST-F057)",
+            description = "Mesma régua da mesclagem de categorias: produtos (vinculados e legados pelo "
+                    + "nome) e itens de kit pré-montado passam para `alvoId`, e `id` é apagada. Registra "
+                    + "`BRAND_MERGED` na auditoria.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Mesclada"),
+            @ApiResponse(responseCode = "404", description = "Alguma das marcas não existe "
+                    + "(`BRAND_NOT_FOUND`)", content = @Content),
+            @ApiResponse(responseCode = "409", description = "`id` igual a `alvoId` (`BRAND_MERGE_SAME`)",
+                    content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/brands/{id}/merge-into/{alvoId}")
+    @PreAuthorize("hasAuthority('ESTOQUE_BRAND_MANAGE')")
+    public ResponseEntity<MergeResponseDTO> mergeBrand(@PathVariable Long id, @PathVariable Long alvoId,
+            Authentication authentication) {
+        return ResponseEntity.ok(new MergeResponseDTO(
+                estoqueUseCase.mergeBrand(id, alvoId, authentication.getName())));
     }
 
     @Operation(summary = "Lista marcas do catálogo, incluindo as inativas",
@@ -464,7 +595,8 @@ public class EstoqueController {
             Authentication authentication) {
         Category created = estoqueUseCase.createCategory(request.getName(), request.isFeatured(),
                 request.getDisplayOrder(), Boolean.TRUE.equals(request.getCigarette()),
-                Boolean.TRUE.equals(request.getCashbackExcluded()), request.getColor());
+                Boolean.TRUE.equals(request.getCashbackExcluded()), request.getColor(),
+                Boolean.TRUE.equals(request.getEssencia()));
         publisher.publishEvent(AuditEvent.of(EventType.CATEGORY_CREATED,
                 authentication.getName(), Map.of("categoryId", String.valueOf(created.id()),
                         "name", created.name())));
@@ -487,7 +619,7 @@ public class EstoqueController {
             @Valid @RequestBody CategoryPatchRequest request, Authentication authentication) {
         Category updated = estoqueUseCase.updateCategory(id, request.getName(), request.getFeatured(),
                 request.getDisplayOrder(), request.getCigarette(), request.getCashbackExcluded(),
-                request.getColor());
+                request.getColor(), request.getEssencia());
         publisher.publishEvent(AuditEvent.of(EventType.CATEGORY_UPDATED,
                 authentication.getName(), Map.of("categoryId", String.valueOf(id))));
         return ResponseEntity.ok(categoryConverter.toResponse(updated));
@@ -601,11 +733,17 @@ public class EstoqueController {
     @Operation(summary = "Altera parcialmente um produto (nome, categoria e/ou precificação)",
             description = "Campo ausente ou nulo é mantido, inclusive dentro de `pricing`. "
                     + "Não altera o SKU nem as variações. Mandar o bloco `pricing` exige "
-                    + "`ESTOQUE_PRODUCT_PRICE_MANAGE` além de `ESTOQUE_PRODUCT_MANAGE`.")
+                    + "`ESTOQUE_PRODUCT_PRICE_MANAGE` além de `ESTOQUE_PRODUCT_MANAGE`. "
+                    + "`type` (EST-F055) reclassifica só entre `SIMPLES` e `USO_SALAO`; em `USO_SALAO` os "
+                    + "flags de canal e de kit ficam `false`.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Atualizado", content = @Content(schema = @Schema(implementation = ProductResponseDTO.class))),
             @ApiResponse(responseCode = "400", description = "Requisição inválida", content = @Content),
             @ApiResponse(responseCode = "404", description = "SKU não encontrado", content = @Content),
+            @ApiResponse(responseCode = "409", description = "`PRODUCT_IS_KIT_COMPONENT`: virar `USO_SALAO` "
+                    + "sendo componente de kit; `BARCODE_ALREADY_EXISTS`", content = @Content),
+            @ApiResponse(responseCode = "422", description = "`PRODUCT_TYPE_CHANGE_INVALID`: troca de tipo "
+                    + "envolvendo `KIT`", content = @Content),
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @PatchMapping("/products/{sku}")
@@ -629,7 +767,8 @@ public class EstoqueController {
                 request.getStatus(), request.getBrandId(),
                 new EstoqueUseCase.TableSessionCommand(request.getAvailableForTable(),
                         request.getSessionProduct(), request.getSessionsPerUnit(), request.getOpenRoshPrice(),
-                        request.getSessionTierId(), Boolean.TRUE.equals(request.getClearSessionTier())));
+                        request.getSessionTierId(), Boolean.TRUE.equals(request.getClearSessionTier())),
+                request.getType());
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED,
                 authentication.getName(), Map.of("sku", updated.sku())));
         // Evento próprio para mudança de preço: quem baixou o preço de quê e quando é a pergunta
@@ -641,7 +780,12 @@ public class EstoqueController {
                             "sku", updated.sku(),
                             "effectivePrice", String.valueOf(updated.pricing().effectivePrice()))));
         }
-        return ResponseEntity.ok(converter.toResponse(updated));
+        if (request.getTestProduct() != null) {
+            aplicarProdutoTeste(updated.sku(), request.getTestProduct(), authentication);
+        }
+        ProductResponseDTO dto = converter.toResponse(updated);
+        dto.setTestProduct(estoqueUseCase.isTestProduct(updated.sku()));
+        return ResponseEntity.ok(dto);
     }
 
     @Operation(summary = "Acrescenta uma ou mais variações novas à grade de um produto já existente",
@@ -675,7 +819,9 @@ public class EstoqueController {
             description = "Campo ausente ou nulo é mantido, inclusive dentro de `pricing`. Para "
                     + "tirar a variação de circulação sem apagar histórico, use `active: false` — "
                     + "é o caminho recomendado. Mandar `pricing` exige "
-                    + "`ESTOQUE_PRODUCT_PRICE_MANAGE` além de `ESTOQUE_PRODUCT_MANAGE`.")
+                    + "`ESTOQUE_PRODUCT_PRICE_MANAGE` além de `ESTOQUE_PRODUCT_MANAGE`. "
+                    + "`barcode: \"\"` apaga o código (EST-F059) e `imageUrl: \"\"` apaga a foto da "
+                    + "variação (EST-F056), que volta a usar a capa do produto.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(schema = @Schema(implementation = ProductResponseDTO.class))),
             @ApiResponse(responseCode = "404", description = "Produto ou variação não encontrados", content = @Content),
@@ -691,7 +837,7 @@ public class EstoqueController {
             @Valid @RequestBody ProductVariantPatchRequest request, Authentication authentication) {
         Product updated = estoqueUseCase.updateVariant(sku, variantSku, request.getActive(),
                 request.getAttributes() == null ? null : converter.toAttributes(request.getAttributes()),
-                converter.toPricing(request.getPricing()), request.getBarcode());
+                converter.toPricing(request.getPricing()), request.getBarcode(), request.getImageUrl());
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED,
                 authentication.getName(), Map.of("sku", sku, "variantSku", variantSku)));
         return ResponseEntity.ok(converter.toResponse(updated));

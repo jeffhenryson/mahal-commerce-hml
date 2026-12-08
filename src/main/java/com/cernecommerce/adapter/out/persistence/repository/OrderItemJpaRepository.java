@@ -24,6 +24,7 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
             """)
     BigDecimal sumPromotionDiscount(@Param("channel") String channel, @Param("status") String status,
             @Param("customerId") Long customerId,
@@ -37,9 +38,14 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
      * descartado: a venda aconteceu, e omiti-la subestimaria o produto mais vendido do período.
      * Mesma restrição de "pagamento confirmado, exceto reembolsado" das outras agregações de
      * receita — ver {@link OrderJpaRepository#findRevenueTotals}.
+     *
+     * <p>{@code kind}: {@code null} (tudo), {@code PRODUTO} ou {@code SESSAO} (sessões de narguilé e
+     * adicionais, SKUs {@code SESS-*}/{@code ADIC-*}). {@code catalogName}/{@code itemName} alimentam
+     * {@code OrderSummary.TopProduct#nomeLegivel}, que nunca deixa o SKU sintético virar nome.</p>
      */
     @Query("""
             SELECT oi.sku AS sku, COALESCE(p.name, oi.sku) AS productName,
+                   MIN(p.name) AS catalogName, MIN(oi.productName) AS itemName,
                    SUM(oi.quantity) AS quantitySold,
                    COALESCE(SUM(oi.quantity * oi.unitPrice - oi.discountAmount), 0) AS revenue
             FROM OrderItemEntity oi
@@ -51,14 +57,20 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND (:warehouseCode IS NULL OR o.warehouseCode = :warehouseCode)
               AND o.createdAt >= :from
               AND o.createdAt <= :to
+              AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
+              AND (:kind IS NULL
+                   OR (:kind = 'SESSAO' AND (oi.sku LIKE 'SESS-%' OR oi.sku LIKE 'ADIC-%'))
+                   OR (:kind = 'PRODUTO' AND oi.sku NOT LIKE 'SESS-%' AND oi.sku NOT LIKE 'ADIC-%'))
             GROUP BY oi.sku, p.name
-            ORDER BY revenue DESC
+            ORDER BY revenue DESC, quantitySold DESC, oi.sku
             """)
     List<TopProductProjection> findTopProducts(@Param("channel") String channel,
             @Param("status") String status, @Param("customerId") Long customerId,
             @Param("warehouseCode") String warehouseCode,
-            @Param("from") Instant from, @Param("to") Instant to, Pageable pageable);
+            @Param("from") Instant from, @Param("to") Instant to, @Param("kind") String kind,
+            Pageable pageable);
 
     /**
      * Igual a {@link #findTopProducts}, ordenado por quantidade vendida em vez de receita
@@ -66,6 +78,7 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
      */
     @Query("""
             SELECT oi.sku AS sku, COALESCE(p.name, oi.sku) AS productName,
+                   MIN(p.name) AS catalogName, MIN(oi.productName) AS itemName,
                    SUM(oi.quantity) AS quantitySold,
                    COALESCE(SUM(oi.quantity * oi.unitPrice - oi.discountAmount), 0) AS revenue
             FROM OrderItemEntity oi
@@ -77,18 +90,26 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND (:warehouseCode IS NULL OR o.warehouseCode = :warehouseCode)
               AND o.createdAt >= :from
               AND o.createdAt <= :to
+              AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
+              AND (:kind IS NULL
+                   OR (:kind = 'SESSAO' AND (oi.sku LIKE 'SESS-%' OR oi.sku LIKE 'ADIC-%'))
+                   OR (:kind = 'PRODUTO' AND oi.sku NOT LIKE 'SESS-%' AND oi.sku NOT LIKE 'ADIC-%'))
             GROUP BY oi.sku, p.name
-            ORDER BY quantitySold DESC
+            ORDER BY quantitySold DESC, revenue DESC, oi.sku
             """)
     List<TopProductProjection> findTopProductsByQuantity(@Param("channel") String channel,
             @Param("status") String status, @Param("customerId") Long customerId,
             @Param("warehouseCode") String warehouseCode,
-            @Param("from") Instant from, @Param("to") Instant to, Pageable pageable);
+            @Param("from") Instant from, @Param("to") Instant to, @Param("kind") String kind,
+            Pageable pageable);
 
     interface TopProductProjection {
         String getSku();
         String getProductName();
+        String getCatalogName();
+        String getItemName();
         BigDecimal getQuantitySold();
         BigDecimal getRevenue();
     }
@@ -116,6 +137,7 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
               AND oi.costPrice IS NOT NULL
             """)
     MarginTotalsProjection findMarginTotals(@Param("channel") String channel,
@@ -136,7 +158,9 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND (:warehouseCode IS NULL OR o.warehouseCode = :warehouseCode)
               AND o.createdAt >= :from
               AND o.createdAt <= :to
+              AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
               AND oi.costPrice IS NOT NULL
             GROUP BY oi.sku, p.name
             ORDER BY margin DESC
@@ -168,6 +192,7 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
+            """ + VendaTeste.JPQL_O + """
             """)
     PromotionStatsProjection findPromotionStats(@Param("promotionId") Long promotionId,
             @Param("from") Instant from, @Param("to") Instant to);

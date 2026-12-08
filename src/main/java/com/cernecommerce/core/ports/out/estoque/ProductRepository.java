@@ -79,6 +79,18 @@ public interface ProductRepository {
     Optional<Product> findBySku(String sku);
 
     /**
+     * V219 — flag Produto teste do produto (SKU pai). Fica fora do record {@link Product} de propósito:
+     * é marcação de indicador, não de catálogo, e o save do produto não pode zerá-la.
+     * Vazio quando o SKU não é de produto.
+     */
+    Optional<Boolean> findTestProduct(String sku);
+
+    void updateTestProduct(String sku, boolean testProduct);
+
+    /** SKUs (pai) marcados como Produto teste, por nome. */
+    List<String> findTestProductSkus();
+
+    /**
      * Busca o produto pai a partir de <b>qualquer</b> SKU do catálogo — o do próprio pai ou o de
      * uma variação. Distinto de {@link #findBySku(String)}, que só encontra pelo SKU pai.
      *
@@ -143,6 +155,21 @@ public interface ProductRepository {
 
     /** Quantidade de variações (SKU filho) em todo o catálogo — ver {@link EstoqueSummary#totalVariantes}. */
     long countVariants();
+
+    /** EST-F055 — itens de uso do salão publicados. Ver {@link EstoqueSummary#totalItensSalao}. */
+    long countUsoSalao();
+
+    /**
+     * EST-F057 — passa para a categoria alvo (id e nome denormalizado) os produtos da origem:
+     * vinculados pelo id e legados sem vínculo cujo texto é o nome da origem, sem diferenciar
+     * maiúsculas.
+     *
+     * @return quantidade de produtos movidos
+     */
+    int moveCategory(Long sourceId, String sourceName, Long targetId, String targetName);
+
+    /** EST-F057 — mesmo de {@link #moveCategory}, para marca. */
+    int moveBrand(Long sourceId, String sourceName, Long targetId, String targetName);
 
     /**
      * Categoria com mais produtos vinculados, ou vazio se nenhum produto está vinculado a uma

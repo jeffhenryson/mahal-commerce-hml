@@ -147,6 +147,7 @@ public class ProductRepositoryImpl implements ProductRepository {
                 variantEntity.setCauseAmount(variantPricing.causeAmount());
             }
             variantEntity.setBarcode(variant.barcode());
+            variantEntity.setImageUrl(variant.imageUrl());
             variantEntity.setSessionCompraEssencia(variant.sessionCompraEssencia());
             variantEntity.setSessionItensPessoais(variant.sessionItensPessoais());
             variantEntity.setSessionPromoEssencia(variant.sessionPromoEssencia());
@@ -235,6 +236,22 @@ public class ProductRepositoryImpl implements ProductRepository {
     @Transactional(readOnly = true)
     public long countVariants() {
         return productJpaRepository.countVariants();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countUsoSalao() {
+        return productJpaRepository.countPublishedUsoSalao();
+    }
+
+    @Override
+    public int moveCategory(Long sourceId, String sourceName, Long targetId, String targetName) {
+        return productJpaRepository.moveCategory(sourceId, sourceName, targetId, targetName);
+    }
+
+    @Override
+    public int moveBrand(Long sourceId, String sourceName, Long targetId, String targetName) {
+        return productJpaRepository.moveBrand(sourceId, sourceName, targetId, targetName);
     }
 
     @Override
@@ -390,6 +407,22 @@ public class ProductRepositoryImpl implements ProductRepository {
         return productJpaRepository.updateVisibleInMarketplace(skus, visible);
     }
 
+    @Override
+    public Optional<Boolean> findTestProduct(String sku) {
+        return productJpaRepository.findTestProductBySku(sku);
+    }
+
+    @Override
+    @Transactional
+    public void updateTestProduct(String sku, boolean testProduct) {
+        productJpaRepository.updateTestProduct(sku, testProduct);
+    }
+
+    @Override
+    public List<String> findTestProductSkus() {
+        return productJpaRepository.findTestProductSkus();
+    }
+
     /**
      * Segunda metade do padrão ID-first: resolve as entidades dos ids já paginados.
      *
@@ -464,7 +497,8 @@ public class ProductRepositoryImpl implements ProductRepository {
                 .toList();
         return ProductVariant.of(e.getId(), e.getSku(), attributes, e.isActive(), toVariantPricing(e), e.getBarcode())
                 .withSessionFlags(e.getSessionCompraEssencia(), e.getSessionItensPessoais(),
-                        e.getSessionPromoEssencia());
+                        e.getSessionPromoEssencia())
+                .withImageUrl(e.getImageUrl());
     }
 
     /**

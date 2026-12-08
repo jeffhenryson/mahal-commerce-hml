@@ -32,9 +32,19 @@ import java.util.regex.Pattern;
  * <p>{@code color} (V205) é a cor da categoria no PDV, {@code "#RRGGBB"} sempre em maiúsculo: pinta a
  * borda do card do produto e a etiqueta da categoria. Nula = card neutro. É só visual: não afeta preço,
  * estoque, cashback nem desconto.</p>
+ *
+ * <p>{@code essencia} (EST-F060, V217) marca a categoria de essências. Antes o front decidia pelo
+ * nome ("essencia"), com o mesmo problema que o {@code cigarette} resolveu. É só marcação: as regras
+ * de essência da sessão continuam nos flags do produto.</p>
  */
 public record Category(Long id, String name, boolean featured, int displayOrder, boolean active,
-        boolean cigarette, boolean cashbackExcluded, String color) {
+        boolean cigarette, boolean cashbackExcluded, String color, boolean essencia) {
+
+    /** Forma anterior ao EST-F060, sem a marcação de essência. */
+    public Category(Long id, String name, boolean featured, int displayOrder, boolean active,
+            boolean cigarette, boolean cashbackExcluded, String color) {
+        this(id, name, featured, displayOrder, active, cigarette, cashbackExcluded, color, false);
+    }
 
     private static final Pattern COLOR = Pattern.compile("^#[0-9A-F]{6}$");
 
@@ -77,7 +87,13 @@ public record Category(Long id, String name, boolean featured, int displayOrder,
     /** V205 — cria uma categoria nova (sem id, ativa) com a cor do PDV; nula ou branca = sem cor. */
     public static Category create(String name, boolean featured, int displayOrder, boolean cigarette,
             boolean cashbackExcluded, String color) {
-        return new Category(null, name, featured, displayOrder, true, cigarette, cashbackExcluded, color);
+        return create(name, featured, displayOrder, cigarette, cashbackExcluded, color, false);
+    }
+
+    /** EST-F060 — cria uma categoria nova (sem id, ativa) marcando se é de essências. */
+    public static Category create(String name, boolean featured, int displayOrder, boolean cigarette,
+            boolean cashbackExcluded, String color, boolean essencia) {
+        return new Category(null, name, featured, displayOrder, true, cigarette, cashbackExcluded, color, essencia);
     }
 
     /** Reconstitui a partir de persistência, sem a marcação de cigarros. */
@@ -100,7 +116,13 @@ public record Category(Long id, String name, boolean featured, int displayOrder,
     /** Reconstitui a partir de persistência, com a cor do PDV (V205). */
     public static Category of(Long id, String name, boolean featured, int displayOrder, boolean active,
             boolean cigarette, boolean cashbackExcluded, String color) {
-        return new Category(id, name, featured, displayOrder, active, cigarette, cashbackExcluded, color);
+        return of(id, name, featured, displayOrder, active, cigarette, cashbackExcluded, color, false);
+    }
+
+    /** Reconstitui a partir de persistência, com a marcação de essência (EST-F060). */
+    public static Category of(Long id, String name, boolean featured, int displayOrder, boolean active,
+            boolean cigarette, boolean cashbackExcluded, String color, boolean essencia) {
+        return new Category(id, name, featured, displayOrder, active, cigarette, cashbackExcluded, color, essencia);
     }
 
     /**
@@ -130,6 +152,12 @@ public record Category(Long id, String name, boolean featured, int displayOrder,
      */
     public Category withDetails(String newName, Boolean newFeatured, Integer newDisplayOrder, Boolean newCigarette,
             Boolean newCashbackExcluded, String newColor) {
+        return withDetails(newName, newFeatured, newDisplayOrder, newCigarette, newCashbackExcluded, newColor, null);
+    }
+
+    /** EST-F060 — com a marcação de essência; nulo não mexe. */
+    public Category withDetails(String newName, Boolean newFeatured, Integer newDisplayOrder, Boolean newCigarette,
+            Boolean newCashbackExcluded, String newColor, Boolean newEssencia) {
         return new Category(id,
                 newName == null ? name : newName,
                 newFeatured == null ? featured : newFeatured,
@@ -137,11 +165,12 @@ public record Category(Long id, String name, boolean featured, int displayOrder,
                 active,
                 newCigarette == null ? cigarette : newCigarette,
                 newCashbackExcluded == null ? cashbackExcluded : newCashbackExcluded,
-                newColor == null ? color : newColor);
+                newColor == null ? color : newColor,
+                newEssencia == null ? essencia : newEssencia);
     }
 
     /** Ativa ou desativa a categoria, preservando o resto. */
     public Category withActive(boolean newActive) {
-        return new Category(id, name, featured, displayOrder, newActive, cigarette, cashbackExcluded, color);
+        return new Category(id, name, featured, displayOrder, newActive, cigarette, cashbackExcluded, color, essencia);
     }
 }

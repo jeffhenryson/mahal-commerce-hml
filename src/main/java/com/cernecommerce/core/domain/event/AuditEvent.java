@@ -78,6 +78,8 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         // fornecedor de circulação é uma decisão, corrigir a razão social dele é uma digitação.
         SUPPLIER_CREATED, SUPPLIER_UPDATED, SUPPLIER_ACTIVATED, SUPPLIER_DEACTIVATED,
         PRODUCT_UPDATED, PRODUCT_ACTIVATED, PRODUCT_DEACTIVATED, PRODUCT_PRICE_CHANGED,
+        // V219 — Produto teste marcado/desmarcado: muda todos os indicadores, inclusive o passado.
+        PRODUCT_TEST_FLAG_CHANGED,
         // EST-F026 — distinto de PRODUCT_DEACTIVATED pela mesma razão que aquele é distinto de
         // PRODUCT_UPDATED: desativar preserva a linha e a trilha, excluir apaga as duas. Só
         // alcançável para rascunho, e é o único evento do módulo cujo objeto não existe mais
@@ -98,8 +100,8 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         STOCK_COUNT_OPENED, STOCK_COUNT_CLOSED, STOCK_COUNT_CANCELLED, KIT_RECIPE_CHANGED,
         PRODUCT_LOT_TRACKED_ENABLED, PRODUCT_LOT_TRACKED_DISABLED,
         PRODUCT_IMAGE_UPLOADED,
-        CATEGORY_CREATED, CATEGORY_UPDATED, CATEGORY_ACTIVATED, CATEGORY_DEACTIVATED,
-        BRAND_CREATED, BRAND_UPDATED, BRAND_ACTIVATED, BRAND_DEACTIVATED,
+        CATEGORY_CREATED, CATEGORY_UPDATED, CATEGORY_ACTIVATED, CATEGORY_DEACTIVATED, CATEGORY_MERGED,
+        BRAND_CREATED, BRAND_UPDATED, BRAND_ACTIVATED, BRAND_DEACTIVATED, BRAND_MERGED,
         REORDER_POINT_DELETED,
         ATTRIBUTE_TYPE_CREATED,
         REPLENISHMENT_ITEM_ADDED, REPLENISHMENT_ITEM_UPDATED, REPLENISHMENT_ITEM_REMOVED,
@@ -191,6 +193,10 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         // Pendência 9 — meta mensal de faturamento.
         SALES_GOAL_UPDATED,
         SALES_GOAL_DELETED,
+        // Indicadores — meta de mês já fechado alterada/excluída com confirmação (valores antes e depois).
+        SALES_GOAL_CLOSED_MONTH_CHANGED,
+        // V215 — horário de funcionamento da loja física.
+        STORE_HOURS_UPDATED, STORE_CLOSED_DAY_ADDED, STORE_CLOSED_DAY_REMOVED,
         // Financeiro (FIN-F004)
         CASH_FLOW_ENTRY_CREATED, CASH_FLOW_ENTRY_UPDATED, CASH_FLOW_ENTRY_DELETED
     }

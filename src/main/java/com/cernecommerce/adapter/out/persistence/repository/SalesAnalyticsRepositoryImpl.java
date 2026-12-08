@@ -78,6 +78,21 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
     }
 
     @Override
+    public List<SalesAnalytics.PaymentLine> paymentLines(String channel, String warehouseCode, Instant from,
+            Instant to) {
+        TypedQuery<Object[]> q = em.createQuery("""
+                SELECT p.orderId, p.method, p.provider, p.status, p.amount, o.changeAmount
+                FROM OrderPaymentEntity p, OrderEntity o
+                WHERE o.id = p.orderId AND p.status IN ('CAPTURED', 'ON_ACCOUNT') AND
+                """ + orderFilter("o", channel, warehouseCode), Object[].class);
+        bind(q, channel, warehouseCode, from, to);
+        return q.getResultList().stream()
+                .map(r -> new SalesAnalytics.PaymentLine((Long) r[0], (String) r[1], (String) r[2], (String) r[3],
+                        (BigDecimal) r[4], (BigDecimal) r[5]))
+                .toList();
+    }
+
+    @Override
     public Map<Long, String> sessionOperators(Collection<Long> sessionIds) {
         Map<Long, String> out = new HashMap<>();
         for (List<Long> ids : chunks(sessionIds)) {
@@ -118,9 +133,9 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
                 LEFT JOIN v.product vp
                 LEFT JOIN ProductEntity p ON p.sku = sb.sku
                 WHERE w.code = :wh AND sb.quantity > 0
-                  AND ((p IS NOT NULL AND p.status = 'ATIVO' AND p.active = true AND p.type <> 'KIT')
+                  AND ((p IS NOT NULL AND p.status = 'ATIVO' AND p.active = true AND p.type NOT IN ('KIT', 'USO_SALAO'))
                     OR (vp IS NOT NULL AND vp.status = 'ATIVO' AND vp.active = true AND v.active = true
-                        AND vp.type <> 'KIT'))
+                        AND vp.type NOT IN ('KIT', 'USO_SALAO')))
                 """, Object[].class).setParameter("wh", warehouseCode).getResultList();
         if (stock.isEmpty()) {
             return List.of();
@@ -133,6 +148,7 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
                     SELECT oi.sku, SUM(oi.quantity) FROM OrderItemEntity oi JOIN oi.order o
                     WHERE oi.sku IN :skus AND o.warehouseCode = :wh AND o.status IN :paid
                       AND o.createdAt >= :from AND o.createdAt <= :to
+                    """ + VendaTeste.JPQL_O + """
                     GROUP BY oi.sku
                     """, Object[].class).setParameter("skus", chunk).setParameter("wh", warehouseCode)
                     .setParameter("paid", PAID).setParameter("from", from).setParameter("to", to).getResultList()) {
@@ -141,6 +157,7 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
             for (Object[] r : em.createQuery("""
                     SELECT oi.sku, MAX(o.createdAt) FROM OrderItemEntity oi JOIN oi.order o
                     WHERE oi.sku IN :skus AND o.warehouseCode = :wh AND o.status IN :paid
+                    """ + VendaTeste.JPQL_O + """
                     GROUP BY oi.sku
                     """, Object[].class).setParameter("skus", chunk).setParameter("wh", warehouseCode)
                     .setParameter("paid", PAID).getResultList()) {
@@ -161,8 +178,20 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
     @Override
     public Optional<SalesGoal> findGoal(YearMonth month) {
         return Optional.ofNullable(em.find(SalesGoalEntity.class, month.toString()))
-                .map(e -> new SalesGoal(YearMonth.parse(e.getMonth()), e.getAmount(), e.getUpdatedBy(),
-                        e.getUpdatedAt()));
+                .map(e -> new SalesGoal(YearMonth.parse(e.getMonth()), e.getAmount(), e.getStretchAmount(),
+                        e.getUpdatedBy(), e.getUpdatedAt()));
+    }
+
+    @Override
+    public List<SalesGoal> findGoals(YearMonth from, YearMonth to) {
+        // goal_month é yyyy-MM: a ordem do texto é a ordem do calendário.
+        return em.createQuery("SELECT g FROM SalesGoalEntity g WHERE g.month >= :de AND g.month <= :ate "
+                        + "ORDER BY g.month", SalesGoalEntity.class)
+                .setParameter("de", from.toString()).setParameter("ate", to.toString())
+                .getResultList().stream()
+                .map(e -> new SalesGoal(YearMonth.parse(e.getMonth()), e.getAmount(), e.getStretchAmount(),
+                        e.getUpdatedBy(), e.getUpdatedAt()))
+                .toList();
     }
 
     @Override
@@ -184,6 +213,7 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
         boolean isNew = e.getMonth() == null;
         e.setMonth(goal.month().toString());
         e.setAmount(goal.amount());
+        e.setStretchAmount(goal.stretchAmount());
         e.setUpdatedBy(goal.updatedBy());
         e.setUpdatedAt(goal.updatedAt());
         if (isNew) {
@@ -195,6 +225,7 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
     private static String orderFilter(String alias, String channel, String warehouseCode) {
         StringBuilder sb = new StringBuilder(alias + ".status IN :paid AND " + alias + ".createdAt >= :from AND "
                 + alias + ".createdAt <= :to");
+        sb.append(VendaTeste.jpql(alias));
         if (channel != null) {
             sb.append(" AND ").append(alias).append(".channel = :channel");
         }

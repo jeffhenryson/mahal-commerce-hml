@@ -5924,4 +5924,100 @@ class EstoqueServiceTest {
         assertThat(result.quantity()).isEqualByComparingTo("0");
         verify(stockBalanceRepository, never()).findBySkuAndWarehouseId("ESS-001", 1L);
     }
+
+    // ===== Catálogo UX (EST-F055, EST-F057) =====
+
+    private static Product pinca() {
+        return Product.of(1L, "PINCA-01", "Pinça", "salao", true, List.of());
+    }
+
+    @Test
+    void getSummary_contaItensDoSalaoAParte() {
+        when(productRepository.countProducts()).thenReturn(300L);
+        when(productRepository.countVariants()).thenReturn(10L);
+        when(stockBalanceRepository.sumInventoryValueAtCost()).thenReturn(BigDecimal.ZERO);
+        when(reorderPointRepository.countAlerts()).thenReturn(ReorderAlertCounts.ZERO);
+        when(productRepository.findCategoryWithMostProducts()).thenReturn(Optional.empty());
+        when(productRepository.countUsoSalao()).thenReturn(12L);
+
+        EstoqueSummary summary = estoqueService.getSummary();
+
+        assertThat(summary.totalProdutos()).isEqualTo(300L);
+        assertThat(summary.totalItensSalao()).isEqualTo(12L);
+    }
+
+    @Test
+    void resolveSaleInfo_itemDoSalao_recusaComProductNotForSale() {
+        when(productRepository.findByAnySku("PINCA-01"))
+                .thenReturn(Optional.of(pinca().withType(ProductType.USO_SALAO)));
+
+        assertThatThrownBy(() -> estoqueService.resolveSaleInfo("PINCA-01"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException.class);
+    }
+
+    @Test
+    void updateProduct_paraUsoSalao_sendoComponenteDeKit_recusa() {
+        when(productRepository.findBySku("PINCA-01")).thenReturn(Optional.of(pinca()));
+        when(kitComponentRepository.isUsedAsComponent("PINCA-01")).thenReturn(true);
+
+        assertThatThrownBy(() -> estoqueService.updateProduct("PINCA-01", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, ProductType.USO_SALAO))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.ProductIsKitComponentException.class);
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    void updateProduct_paraKit_recusa() {
+        when(productRepository.findBySku("PINCA-01")).thenReturn(Optional.of(pinca()));
+
+        assertThatThrownBy(() -> estoqueService.updateProduct("PINCA-01", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, ProductType.KIT))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.ProductTypeChangeInvalidException.class);
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    void updateProduct_paraUsoSalao_gravaComFlagsDesligados() {
+        when(productRepository.findBySku("PINCA-01")).thenReturn(Optional.of(pinca().withVisibleInPos(true)));
+        when(kitComponentRepository.isUsedAsComponent("PINCA-01")).thenReturn(false);
+        when(productRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Product saved = estoqueService.updateProduct("PINCA-01", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, ProductType.USO_SALAO);
+
+        assertThat(saved.type()).isEqualTo(ProductType.USO_SALAO);
+        assertThat(saved.visibleInPos()).isFalse();
+    }
+
+    @Test
+    void mergeCategory_nelaMesma_recusaSemTocarNoBanco() {
+        assertThatThrownBy(() -> estoqueService.mergeCategory(3L, 3L, "admin"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException.class);
+        verifyNoInteractions(categoryRepository, productRepository);
+    }
+
+    @Test
+    void mergeCategory_moveProdutosRepontaReferenciasApagaEAudita() {
+        when(categoryRepository.findById(3L)).thenReturn(Optional.of(Category.of(3L, "Essências", false, 0, true)));
+        when(categoryRepository.findById(7L)).thenReturn(Optional.of(Category.of(7L, "Essência", false, 0, true)));
+        when(productRepository.moveCategory(3L, "Essências", 7L, "Essência")).thenReturn(5);
+
+        assertThat(estoqueService.mergeCategory(3L, 7L, "admin")).isEqualTo(5);
+
+        var inOrder = inOrder(productRepository, categoryRepository);
+        inOrder.verify(productRepository).moveCategory(3L, "Essências", 7L, "Essência");
+        inOrder.verify(categoryRepository).reassignReferences(3L, 7L);
+        inOrder.verify(categoryRepository).deleteById(3L);
+        ArgumentCaptor<AuditEvent> evento = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(auditEventPublisherPort).publish(evento.capture());
+        assertThat(evento.getValue().type()).isEqualTo(AuditEvent.EventType.CATEGORY_MERGED);
+        assertThat(evento.getValue().details()).containsEntry("produtosMovidos", 5);
+    }
+
+    @Test
+    void mergeBrand_alvoInexistente_recusaSemMover() {
+        when(brandRepository.findById(3L)).thenReturn(Optional.of(com.cernecommerce.core.domain.model.estoque.Brand.of(3L, "zigy", true)));
+        when(brandRepository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> estoqueService.mergeBrand(3L, 99L, "admin"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.estoque.BrandNotFoundException.class);
+        verify(productRepository, never()).moveBrand(any(), any(), any(), any());
+    }
 }

@@ -70,6 +70,11 @@ public class BrandRepositoryImpl implements BrandRepository {
     }
 
     @Override
+    public void reassignReferences(Long sourceId, Long targetId) {
+        jpaRepository.reassignKitItems(sourceId, targetId);
+    }
+
+    @Override
     public void deleteById(Long id) {
         jpaRepository.deleteById(id);
     }

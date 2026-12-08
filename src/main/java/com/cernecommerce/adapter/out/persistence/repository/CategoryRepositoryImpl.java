@@ -33,6 +33,7 @@ public class CategoryRepositoryImpl implements CategoryRepository {
         entity.setCigarette(category.cigarette());
         entity.setCashbackExcluded(category.cashbackExcluded());
         entity.setColor(category.color());
+        entity.setEssencia(category.essencia());
         return toDomain(jpaRepository.save(entity));
     }
 
@@ -59,6 +60,23 @@ public class CategoryRepositoryImpl implements CategoryRepository {
 
     @Override
     @Transactional(readOnly = true)
+    public PageResult<Category> findByNameContaining(String search, int page, int size) {
+        String normalized = normalizeSearch(search);
+        Page<ProductCategoryEntity> result = jpaRepository.search(
+                normalized == null ? null : "%" + normalized + "%", PageRequest.of(page, size));
+        return new PageResult<>(result.getContent().stream().map(this::toDomain).toList(),
+                page, size, result.getTotalElements(), result.getTotalPages());
+    }
+
+    @Override
+    public void reassignReferences(Long sourceId, Long targetId) {
+        jpaRepository.reassignKitTemplateSteps(sourceId, targetId);
+        jpaRepository.reassignKitItems(sourceId, targetId);
+        jpaRepository.reassignProductRequests(sourceId, targetId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<Category> findActiveOrdered() {
         return jpaRepository.findByActiveTrueOrderByFeaturedDescDisplayOrderAscNameAsc().stream()
                 .map(this::toDomain)
@@ -78,6 +96,14 @@ public class CategoryRepositoryImpl implements CategoryRepository {
 
     private Category toDomain(ProductCategoryEntity e) {
         return Category.of(e.getId(), e.getName(), e.isFeatured(), e.getDisplayOrder(), e.isActive(),
-                e.isCigarette(), e.isCashbackExcluded(), e.getColor());
+                e.isCigarette(), e.isCashbackExcluded(), e.getColor(), e.isEssencia());
+    }
+
+    private static String normalizeSearch(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed.toLowerCase();
     }
 }

@@ -12,6 +12,7 @@ import com.cernecommerce.core.domain.exception.ecommerce.CartEmptyException;
 import com.cernecommerce.core.domain.exception.ecommerce.CartItemNotFoundException;
 import com.cernecommerce.core.domain.exception.estoque.InvalidKitSelectionException;
 import com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException;
 import com.cernecommerce.core.domain.exception.pedido.InvalidDeliveryException;
 import com.cernecommerce.core.domain.exception.pedido.OrderNotFoundException;
 import com.cernecommerce.core.domain.exception.user.EmailAlreadyExistsException;
@@ -202,7 +203,7 @@ public class ShopService implements ShopUseCase {
         List<CatalogVariant> variants = product.variants().stream()
                 .filter(ProductVariant::active)
                 .map(v -> new CatalogVariant(v.sku(), v.attributes(), isAvailable(v.sku(), warehouse.code()),
-                        product.effectivePricingFor(v.sku()).effectivePrice()))
+                        product.effectivePricingFor(v.sku()).effectivePrice(), v.imageUrl()))
                 .toList();
         return new CatalogItemDetail(product.sku(), product.name(), product.category(),
                 product.pricing().effectivePrice(), isAvailable(product.sku(), warehouse.code()), variants,
@@ -715,6 +716,11 @@ public class ShopService implements ShopUseCase {
         // EST-F054 — produto excluído não entra no carrinho (o checkout recusaria do mesmo jeito).
         estoqueUseCase.requireNotArchived(sku);
         OrderItem.fromCatalog(sku, BigDecimal.ONE, estoqueUseCase.findPricingBySku(sku), BigDecimal.ZERO, null);
+        // EST-F055 — item do salão não entra no carrinho (o checkout recusaria do mesmo jeito). Depois da
+        // precificação: SKU inexistente ou sem preço continua saindo como 404/422.
+        if (estoqueUseCase.findProductBySku(sku).isUsoSalao()) {
+            throw new ProductNotForSaleException(sku);
+        }
     }
 
     private Long requireCustomerId(String username) {

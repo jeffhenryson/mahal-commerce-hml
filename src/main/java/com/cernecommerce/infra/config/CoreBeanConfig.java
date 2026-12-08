@@ -705,8 +705,25 @@ class CoreBeanConfig {
     @Bean
     com.cernecommerce.core.ports.in.SalesAnalyticsUseCase salesAnalyticsUseCase(
             com.cernecommerce.core.ports.out.pedido.SalesAnalyticsRepository salesAnalyticsRepository,
-            CustomerRepository customerRepository) {
-        return new com.cernecommerce.core.service.SalesAnalyticsService(salesAnalyticsRepository, customerRepository);
+            CustomerRepository customerRepository,
+            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository) {
+        return new com.cernecommerce.core.service.SalesAnalyticsService(salesAnalyticsRepository, customerRepository,
+                horarioLojaRepository);
+    }
+
+    /** Dashboard geral: atividade recente em frases e "precisa de atenção". */
+    @Bean
+    com.cernecommerce.core.ports.in.DashboardUseCase dashboardUseCase(
+            com.cernecommerce.core.ports.out.dashboard.DashboardRepository dashboardRepository,
+            com.cernecommerce.core.ports.out.estoque.ReorderPointRepository reorderPointRepository) {
+        return new com.cernecommerce.core.service.DashboardService(dashboardRepository, reorderPointRepository);
+    }
+
+    /** V215 — horário de funcionamento da loja física. */
+    @Bean
+    com.cernecommerce.core.ports.in.HorarioLojaUseCase horarioLojaUseCase(
+            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository) {
+        return new com.cernecommerce.core.service.HorarioLojaService(horarioLojaRepository);
     }
 
     /** Perfil > métricas do próprio usuário e da ficha do admin. */

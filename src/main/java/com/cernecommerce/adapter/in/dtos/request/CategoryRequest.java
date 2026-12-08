@@ -33,6 +33,10 @@ public class CategoryRequest {
             + "eles. Omitido, nasce false.")
     private Boolean cashbackExcluded;
 
+    @Schema(description = "EST-F060 — categoria de essências. Substitui a decisão pelo nome no front. "
+            + "Omitido, nasce false.")
+    private Boolean essencia;
+
     /** V205 — cor no PDV, "#RRGGBB". Omitido = sem cor. */
     @Pattern(regexp = "^#[0-9A-Fa-f]{6}$", message = "Use uma cor #RRGGBB")
     @Schema(description = "V205 — cor da categoria no PDV (borda do card e etiqueta), \"#RRGGBB\". "

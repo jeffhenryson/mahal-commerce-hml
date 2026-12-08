@@ -13,14 +13,16 @@ import java.math.BigDecimal;
 @Schema(description = "Números agregados do catálogo de estoque")
 public class EstoqueSummaryResponseDTO {
 
-    @Schema(description = "Quantidade de SKUs pai no catálogo, ativos ou não", example = "342")
+    @Schema(description = "Quantidade de SKUs pai no catálogo, ativos ou não. Sem os itens de uso do salão "
+            + "(type USO_SALAO), que vêm em totalItensSalao", example = "342")
     private long totalProdutos;
 
-    @Schema(description = "Quantidade de variações (SKU filho) em todo o catálogo", example = "891")
+    @Schema(description = "Quantidade de variações (SKU filho) em todo o catálogo, sem as dos itens do salão",
+            example = "891")
     private long totalVariantes;
 
-    @Schema(description = "Soma de quantidade × custo efetivo de todo saldo em todos os depósitos. "
-            + "Saldo sem custo conhecido contribui zero.", example = "128450.30")
+    @Schema(description = "Soma de quantidade × custo efetivo de todo saldo em todos os depósitos, itens do "
+            + "salão incluídos. Saldo sem custo conhecido contribui zero.", example = "128450.30")
     private BigDecimal valorEstoqueCusto;
 
     @Schema(description = "Pares SKU/depósito em alerta crítico de reposição", example = "7")
@@ -31,6 +33,10 @@ public class EstoqueSummaryResponseDTO {
 
     @Schema(description = "Categoria com mais produtos vinculados, ou nulo se nenhum produto está vinculado a uma categoria")
     private CategoriaComMaisProdutosDTO categoriaComMaisProdutos;
+
+    @Schema(description = "EST-F055 — itens de uso interno do salão (type USO_SALAO) publicados: pinça, prato, "
+            + "filtro, carvão da casa. Têm estoque, não são vendidos.", example = "12")
+    private long totalItensSalao;
 
     @Data
     @Schema(description = "Categoria com mais produtos vinculados")

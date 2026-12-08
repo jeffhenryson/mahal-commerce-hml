@@ -21,6 +21,7 @@ import com.cernecommerce.core.domain.model.estoque.Pricing;
 import com.cernecommerce.core.domain.model.SortDirection;
 import com.cernecommerce.core.domain.model.estoque.Product;
 import com.cernecommerce.core.domain.model.estoque.ProductAttribute;
+import com.cernecommerce.core.domain.model.estoque.ProductAvailability;
 import com.cernecommerce.core.domain.model.estoque.ProductFilter;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
 import com.cernecommerce.core.domain.model.estoque.ProductStatus;
@@ -347,6 +348,21 @@ public interface EstoqueUseCase {
     void setMarketplaceVisibility(List<String> skus, boolean visible);
 
     /**
+     * V219 — marca ou desmarca o produto como Produto teste: pedido com ele sai de todos os números de
+     * Indicadores e do Dashboard, inclusive retroativamente.
+     *
+     * @return o valor anterior da flag
+     * @throws com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException SKU (pai) inexistente
+     */
+    boolean setTestProduct(String sku, boolean testProduct);
+
+    /** V219 — {@code true} se o produto (SKU pai) está marcado como Produto teste. */
+    boolean isTestProduct(String sku);
+
+    /** V219 — SKUs (pai) marcados como Produto teste. */
+    List<String> listTestProductSkus();
+
+    /**
      * Alteração parcial de produto (EST-F018): {@code name} e/ou {@code category} nulos são
      * mantidos como estão. Não altera {@code sku} — a troca tem operação própria,
      * {@link #changeSku(String, String)} (EST-F030) — nem as variações. Lança
@@ -459,11 +475,33 @@ public interface EstoqueUseCase {
      *        {@code brand} mantêm a marca atual — mesma semântica de {@code categoryId}/
      *        {@code category}.
      */
+    default Product updateProduct(String sku, String name, String category, Pricing pricing, String brand,
+            String imageUrl, Boolean onSale, Boolean superPromo, String description, String videoUrl,
+            List<String> images, List<ProductAttribute> attributes, Long categoryId, String barcode,
+            MeasurementUnit unit, Boolean sampleProduct, Boolean kitComponentEligible, Boolean visibleInPos,
+            Boolean visibleInMarketplace, ProductStatus status, Long brandId, TableSessionCommand tableSession) {
+        return updateProduct(sku, name, category, pricing, brand, imageUrl, onSale, superPromo, description, videoUrl,
+                images, attributes, categoryId, barcode, unit, sampleProduct, kitComponentEligible, visibleInPos,
+                visibleInMarketplace, status, brandId, tableSession, null);
+    }
+
+    /**
+     * EST-F055 — forma canônica com a troca de {@code type}. Só reclassifica entre
+     * {@code SIMPLES} e {@code USO_SALAO}; {@code KIT} entra e sai pela receita
+     * ({@code defineKitRecipe}/{@code clearKitRecipe}). {@code null} mantém o tipo. Único método
+     * abstrato de alteração — todas as sobrecargas acima delegam até aqui.
+     *
+     * @throws com.cernecommerce.core.domain.exception.estoque.ProductTypeChangeInvalidException
+     *         se a troca envolver {@code KIT} (422 {@code PRODUCT_TYPE_CHANGE_INVALID}).
+     * @throws com.cernecommerce.core.domain.exception.estoque.ProductIsKitComponentException se o
+     *         produto virar {@code USO_SALAO} sendo componente de alguma receita de kit
+     *         (409 {@code PRODUCT_IS_KIT_COMPONENT}).
+     */
     Product updateProduct(String sku, String name, String category, Pricing pricing, String brand, String imageUrl,
             Boolean onSale, Boolean superPromo, String description, String videoUrl, List<String> images,
             List<ProductAttribute> attributes, Long categoryId, String barcode, MeasurementUnit unit,
             Boolean sampleProduct, Boolean kitComponentEligible, Boolean visibleInPos, Boolean visibleInMarketplace,
-            ProductStatus status, Long brandId, TableSessionCommand tableSession);
+            ProductStatus status, Long brandId, TableSessionCommand tableSession, ProductType type);
 
     /**
      * Troca o SKU de um produto pai ou de uma variação (EST-F030), propagando para todo o sistema
@@ -512,8 +550,18 @@ public interface EstoqueUseCase {
      * @throws com.cernecommerce.core.domain.exception.estoque.DuplicateBarcodeException se o novo
      *         código de barras já existir em outra variação/produto do catálogo.
      */
+    default Product updateVariant(String productSku, String variantSku, Boolean active,
+            List<ProductAttribute> attributes, Pricing pricing, String barcode) {
+        return updateVariant(productSku, variantSku, active, attributes, pricing, barcode, null);
+    }
+
+    /**
+     * EST-F056/EST-F059 — forma canônica com a foto da variação. Em {@code barcode} e
+     * {@code imageUrl}, {@code null} mantém e {@code ""} apaga (mesma convenção do
+     * {@code barcode} do produto).
+     */
     Product updateVariant(String productSku, String variantSku, Boolean active, List<ProductAttribute> attributes,
-            Pricing pricing, String barcode);
+            Pricing pricing, String barcode, String imageUrl);
 
     /**
      * Remove de fato uma variação da grade (item 8 do pedido do frontend) — para o caso concreto
@@ -614,8 +662,14 @@ public interface EstoqueUseCase {
     }
 
     /** V205 — {@link #createCategory(String, boolean, int, boolean, boolean)} com a cor do PDV; nula = sem cor. */
+    default Category createCategory(String name, boolean featured, int displayOrder, boolean cigarette,
+            boolean cashbackExcluded, String color) {
+        return createCategory(name, featured, displayOrder, cigarette, cashbackExcluded, color, false);
+    }
+
+    /** V217 (EST-F060) — com a marcação de categoria de essência. */
     Category createCategory(String name, boolean featured, int displayOrder, boolean cigarette,
-            boolean cashbackExcluded, String color);
+            boolean cashbackExcluded, String color, boolean essencia);
 
     /**
      * Alteração parcial: campo nulo é mantido. Renomear <b>propaga</b> o novo nome para a coluna
@@ -639,8 +693,14 @@ public interface EstoqueUseCase {
      * V205 — {@link #updateCategory(Long, String, Boolean, Integer, Boolean, Boolean)} com a cor do PDV:
      * nula não muda, {@code ""} remove e {@code "#RRGGBB"} troca.
      */
+    default Category updateCategory(Long id, String name, Boolean featured, Integer displayOrder, Boolean cigarette,
+            Boolean cashbackExcluded, String color) {
+        return updateCategory(id, name, featured, displayOrder, cigarette, cashbackExcluded, color, null);
+    }
+
+    /** V217 (EST-F060) — com a marcação de categoria de essência; nulo não muda. */
     Category updateCategory(Long id, String name, Boolean featured, Integer displayOrder, Boolean cigarette,
-            Boolean cashbackExcluded, String color);
+            Boolean cashbackExcluded, String color, Boolean essencia);
 
     /**
      * Ativa ou desativa uma categoria. Desativada, ela some da vitrine
@@ -651,7 +711,15 @@ public interface EstoqueUseCase {
     Category setCategoryActive(Long id, boolean active);
 
     /** Listagem do admin, com as inativas, ordenada por destaque, ordem e nome. */
-    PageResult<Category> listCategories(int page, int size);
+    default PageResult<Category> listCategories(int page, int size) {
+        return listCategories(null, page, size);
+    }
+
+    /**
+     * EST-F060 — {@link #listCategories(int, int)} com busca por substring no nome, sem diferenciar
+     * maiúsculas; {@code null}/vazio não filtra. Mesma régua de {@link #listBrands}.
+     */
+    PageResult<Category> listCategories(String search, int page, int size);
 
     /** Categorias ativas na ordem da vitrine — destaque primeiro. Consumida por {@code /shop}. */
     List<Category> listActiveCategories();
@@ -674,6 +742,22 @@ public interface EstoqueUseCase {
      *         não existir.
      */
     void deleteCategory(Long id);
+
+    /**
+     * EST-F057 — mescla a categoria {@code sourceId} em {@code targetId}: os produtos de
+     * {@code sourceId} (pelo vínculo e, nos legados sem vínculo, pelo nome sem diferenciar
+     * maiúsculas) passam para {@code targetId}, com o nome denormalizado; etapas de kit montável,
+     * itens de kit pré-montado e pedidos de produto também são repontados; depois a origem é
+     * apagada. Os atributos da origem (cigarro, fora dos benefícios, essência, cor) não passam
+     * para o alvo.
+     *
+     * @return quantos produtos mudaram de categoria
+     * @throws com.cernecommerce.core.domain.exception.estoque.CategoryNotFoundException se algum
+     *         dos dois ids não existir.
+     * @throws com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException se
+     *         {@code sourceId == targetId}.
+     */
+    int mergeCategory(Long sourceId, Long targetId, String username);
 
     // ── Marcas do catálogo ────────────────────────────────────────────────────
     //
@@ -718,6 +802,15 @@ public interface EstoqueUseCase {
      * mesmo padrão de {@link #countProductsByCategoryIds}.
      */
     Map<Long, Long> countProductsByBrandIds(List<Long> brandIds);
+
+    /**
+     * EST-F057 — mescla a marca {@code sourceId} em {@code targetId}, mesma régua de
+     * {@link #mergeCategory}: produtos (vínculo e legados pelo nome) e itens de kit pré-montado
+     * passam para o alvo, e a origem é apagada.
+     *
+     * @return quantos produtos mudaram de marca
+     */
+    int mergeBrand(Long sourceId, Long targetId, String username);
 
     /**
      * Remove uma marca. Bloqueada com
@@ -1208,6 +1301,13 @@ public interface EstoqueUseCase {
      *         produto tiver esse código de barras.
      */
     Product findProductByBarcode(String barcode);
+
+    /**
+     * EST-F058 — diz se um SKU e/ou um código de barras estão livres para cadastro, olhando
+     * produto, variação <b>e arquivados</b> (que continuam reservando os dois). Parâmetro nulo não
+     * é consultado e volta nulo no resultado.
+     */
+    ProductAvailability checkAvailability(String sku, String barcode);
 
     /**
      * Ativa ou desativa um produto (EST-F018). Produto inativo <b>recusa entrada</b> de estoque

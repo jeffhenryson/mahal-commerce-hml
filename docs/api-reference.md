@@ -882,6 +882,7 @@ Query: page, size
 Query: page (default 0, >= 0), size (default 20, 1..100)
        search — nome, SKU, categoria ou marca, sem caixa nem acento (EST-F029: "alfafa" traz a categoria Alfafa inteira)
        archived — EST-F054: omitido/false exclui os arquivados; true devolve SÓ os arquivados (filtro Excluídos)
+       type — SIMPLES, KIT ou USO_SALAO (EST-F055: item de uso do salão)
 // Response 200 → PageResult<ProductResponse> / 400 VALIDATION_ERROR
 ```
 
@@ -958,6 +959,49 @@ liga a essência à faixa (`session_tier`) que o PDV sugere na sessão — o ope
 nulo mantém e `"clearSessionTier": true` apaga (vence `sessionTierId`). Faixa inexistente → `404
 SESSION_TIER_NOT_FOUND`. A V159 migrou o antigo atributo "Faixa da sessão" para este campo (casando o
 nome sem acento e sem caixa) e removeu o atributo.
+
+**Item do salão (EST-F055).** `"type": "USO_SALAO"` (no POST e no PATCH) marca item de uso interno do
+salão: tem estoque, mas não é vendido. `visibleInPos`, `visibleInMarketplace`, `availableForTable` e
+`kitComponentEligible` ficam sempre `false`. Venda (PDV, mesa, app, troca, offline) → `422
+PRODUCT_NOT_FOR_SALE`. No PATCH, `type` só troca entre `SIMPLES` e `USO_SALAO`: `KIT` → `422
+PRODUCT_TYPE_CHANGE_INVALID`; componente de kit virando `USO_SALAO` → `409 PRODUCT_IS_KIT_COMPONENT`.
+`GET /estoque/summary` traz `totalItensSalao` e tira esses itens de `totalProdutos`/`totalVariantes`.
+
+**Variação (EST-F056/EST-F059).** `PATCH /estoque/products/{sku}/variants/{variantSku}` aceita
+`imageUrl` (foto própria; `""` apaga e volta a valer a capa) e `barcode: ""` (apaga o código).
+
+---
+
+### GET /estoque/products/availability — Permissão: ESTOQUE_PRODUCT_READ (EST-F058)
+
+```
+Query: sku, barcode — pelo menos um (sem nenhum → 400 BAD_REQUEST)
+// Response 200
+{
+  "sku":     { "livre": false, "usadoPor": { "sku": "ESS-01-A", "nome": "Essência", "arquivado": true } },
+  "barcode": { "livre": true }
+}
+```
+
+Considera produto, variação **e arquivados**. Parâmetro não enviado não volta no corpo.
+
+---
+
+### POST /estoque/categories/{id}/merge-into/{alvoId} — Permissão: ESTOQUE_CATEGORY_MANAGE (EST-F057)
+
+### POST /estoque/brands/{id}/merge-into/{alvoId} — Permissão: ESTOQUE_BRAND_MANAGE (EST-F057)
+
+```
+// Response 200 → { "produtosMovidos": 14 }
+// 404 CATEGORY_NOT_FOUND / BRAND_NOT_FOUND · 409 CATEGORY_MERGE_SAME / BRAND_MERGE_SAME
+```
+
+Move os produtos de `id` para `alvoId` (vínculo e nome denormalizado), inclusive os legados sem
+vínculo cujo texto é o nome da origem. Reaponta etapas de kit montável, itens de kit pré-montado e
+pedidos de produto, e apaga `id`. Atributos da origem (cigarros, fora dos benefícios, essência, cor)
+não passam ao alvo. Auditoria `CATEGORY_MERGED`/`BRAND_MERGED`.
+
+`GET /estoque/categories` aceita `search` (trecho do nome) e as categorias têm `essencia` (EST-F060).
 
 ---
 
@@ -4342,6 +4386,41 @@ ausente mantém, `null` limpa.
   `totalRevenueNet + deliveryFeeTotal + serviceFeeTotal`.
 - `DELETE /vendas/metas/{yyyy-MM}` (`SALES_GOAL_MANAGE`): 204 ou `404 SALES_GOAL_NOT_FOUND`.
 - `SaleRequest.kits[].picks[]` aceita `note` e `discountAmount`. Esse desconto exige `PDV_SALE_DISCOUNT` e conta no teto.
+- **Dia comercial (V218).** `GET /loja/horario` (`ORDER_READ`) traz `viradaDoDia` (`"06:00"` por padrão).
+  `PUT /loja/horario/virada {"virada": "06:00"}` (`STORE_HOURS_MANAGE`) troca a virada; aceita de `00:00` a `11:59`, e
+  fora disso, ou ausente, devolve 400. Venda antes da virada conta no dia anterior em `/orders/analytics/daily`,
+  `/orders/analytics/hourly`, `/vendas/metas/{mes}/progresso` (janela do mês e "hoje"), no `dailyRevenue` de
+  `/orders/summary` e no dia da semana do mapa de calor; a hora do mapa continua a do relógio. Os endpoints que recebem
+  `from`/`to` em instante não mudam: quem chama monta o intervalo com a virada.
+- `GET /orders/analytics/customers`: cada linha ganha `phoneLast4`, os 4 últimos dígitos do contato do cliente, ou `null`,
+  para distinguir homônimos.
+- **Produto teste (V219).** `PUT /estoque/products/{sku}/produto-teste {"testProduct": true}` (`ESTOQUE_PRODUCT_MANAGE`,
+  só SKU pai, 404 se não existe) e `testProduct` no `PATCH /estoque/products/{sku}`; `GET /estoque/products/produto-teste`
+  (`ESTOQUE_PRODUCT_READ`) lista os SKUs marcados; `testProduct` vem no detalhe e no PATCH do produto (nulo nas listas).
+  Pedido com **qualquer** item de Produto teste (SKU pai ou variação) sai de todos os números de Indicadores e do
+  Dashboard — `/orders/summary`, `/orders/analytics/*`, `/vendas/metas/*`, `/financeiro/margem`, `/dashboard/atividade`,
+  ranking de clientes, indicadores da Central de Pedidos e o assistente —, calculado na consulta: vale para o passado e
+  desmarcar devolve. Lista de pedidos, caixa e fechamento não mudam. Mudança gera `PRODUCT_TEST_FLAG_CHANGED`.
+- **Histórico de metas.** `GET /vendas/metas?de=2025-12&ate=2026-12` (`ORDER_READ`, até 24 meses, senão
+  `400 INVALID_REPORT_PERIOD`): um item por mês com `month`, `goal`/`stretchGoal` (os que valiam no mês; `null` = sem
+  meta), `goalUpdatedBy`/`goalUpdatedAt`, `revenue`, `orders`, `averageTicket`, `bestDay`/`bestDayRevenue` (dia comercial;
+  `null` sem venda) e `partial` (mês corrente). Mesma regra de receita do `/progresso`.
+- **Mês fechado.** `PUT` e `DELETE /vendas/metas/{yyyy-MM}` de mês anterior ao corrente (dia comercial) exigem
+  `?confirmarMesFechado=true`; sem ele, `409 CLOSED_MONTH_GOAL`. Com ele, além de `SALES_GOAL_UPDATED`/`_DELETED` (que
+  agora levam `previousAmount`, `previousStretchAmount` e `closedMonth`), é auditado `SALES_GOAL_CLOSED_MONTH_CHANGED`.
+- **Mais vendidos (carrossel).** `GET /orders/analytics/top-products` ganha `prevFrom`/`prevTo` (período anterior) e
+  `kind=ESSENCIA` (sabores mais usados nas sessões: `essence_sku`/`essence_sku2` das linhas de sessão em pedido pago;
+  exige `from`/`to`; `revenue` nulo). Cada item ganha `tipo` (`PRODUTO`|`SESSAO`|`ESSENCIA`), `imageUrl`, `brand`,
+  `categoryName`, `estoque` (físico − reservado, somado nos depósitos), `estoqueMinimo`/`estoqueCritico` (ponto de
+  reposição) — os três só na aba Produtos — e `posicaoAnterior` (`null` = fora do top 50 anterior ou sem `prevFrom`).
+  Sessão antiga que congelou `SESS-n` como nome sai com o nome da faixa. Empate desempata pelo outro critério.
+- **Dashboard.** `GET /dashboard/atencao`: caixa esquecido passou de 12h para **16h** (título "Caixa #407 aberto há 1 dia",
+  `total` = vendido no caixa, detalhe "R$ 6.140,00 vendidos · aberto por ana"); novos `MESAS_ABERTAS` (comanda aberta há
+  mais de 4h, link `/app/salao/mesas`) e `CARRINHOS` (carrinho do app com itens mexido nas últimas 24h, link
+  `/app/central-pedidos/app`). `GET /dashboard/atividade`: frases de `SALES_GOAL_UPDATED`/`_DELETED` ("Meta de dezembro
+  alterada: R$ 4.000 → R$ 5.000"), `CUSTOMER_CREDIT_LIMIT_CHANGED` ("Limite de crédito de Fernanda Alves: R$ 100 → R$ 200")
+  e `PRODUCT_TEST_FLAG_CHANGED`; tipos novos `META_ALTERADA`, `LIMITE_CREDITO`, `PRODUTO_TESTE` e `OUTRO` (ação do feed sem
+  frase própria: "Alteração registrada", nunca o código).
 
 ### Estoque
 

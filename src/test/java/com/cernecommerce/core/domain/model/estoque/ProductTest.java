@@ -571,4 +571,30 @@ class ProductTest {
         assertThat(copia.autoReplace()).isTrue();
         assertThat(copia.autoReplaceLimit()).isEqualTo(6);
     }
+
+    // ===== EST-F055: item de uso do salão =====
+
+    @Test
+    void usoSalao_forcaFlagsDeCanalEDeKitAFalse() {
+        Product pinca = product().withVisibleInPos(true).withVisibleInMarketplace(true)
+                .withKitComponentEligible(true).withAvailableForTable(true)
+                .withType(ProductType.USO_SALAO);
+
+        assertThat(pinca.isUsoSalao()).isTrue();
+        assertThat(pinca.visibleInPos()).isFalse();
+        assertThat(pinca.visibleInMarketplace()).isFalse();
+        assertThat(pinca.kitComponentEligible()).isFalse();
+        assertThat(pinca.availableForTable()).isFalse();
+        // Religar um flag depois não fura a regra: todo with* passa pelo construtor.
+        assertThat(pinca.withVisibleInPos(true).visibleInPos()).isFalse();
+    }
+
+    @Test
+    void usoSalao_voltandoASimples_aceitaFlagsDeNovo() {
+        Product simples = product().withType(ProductType.USO_SALAO).withType(ProductType.SIMPLES)
+                .withVisibleInPos(true);
+
+        assertThat(simples.isUsoSalao()).isFalse();
+        assertThat(simples.visibleInPos()).isTrue();
+    }
 }

@@ -473,12 +473,29 @@ public class OrderDTOConverter {
         return topProducts.stream().map(this::toResponse).toList();
     }
 
+    public List<TopProductResponseDTO> toTopSellersResponse(
+            List<com.cernecommerce.core.domain.model.pedido.TopSeller> topSellers) {
+        return topSellers.stream().map(t -> {
+            TopProductResponseDTO dto = toResponse(t.product());
+            dto.setTipo(t.type().name());
+            dto.setImageUrl(t.imageUrl());
+            dto.setBrand(t.brand());
+            dto.setCategoryName(t.categoryName());
+            dto.setEstoque(t.stock());
+            dto.setEstoqueMinimo(t.minStock());
+            dto.setEstoqueCritico(t.criticalStock());
+            dto.setPosicaoAnterior(t.previousPosition());
+            return dto;
+        }).toList();
+    }
+
     private TopProductResponseDTO toResponse(OrderSummary.TopProduct product) {
         TopProductResponseDTO dto = new TopProductResponseDTO();
         dto.setSku(product.sku());
         dto.setProductName(product.productName());
         dto.setQuantitySold(product.quantitySold());
         dto.setRevenue(product.revenue());
+        dto.setKind(product.kind().name());
         return dto;
     }
 

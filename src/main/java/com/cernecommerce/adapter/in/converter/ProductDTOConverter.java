@@ -43,7 +43,7 @@ public class ProductDTOConverter {
         }
         return requests.stream()
                 .map(r -> ProductVariant.create(r.getSku(), toAttributes(r.getAttributes()),
-                        toPricing(r.getPricing()), r.getBarcode()))
+                        toPricing(r.getPricing()), r.getBarcode()).withImageUrl(r.getImageUrl()))
                 .toList();
     }
 
@@ -253,6 +253,7 @@ public class ProductDTOConverter {
         // Nulo quando a variação herda do pai — a ausência do bloco é o que sinaliza a herança.
         dto.setPricing(variant.pricing() == null ? null : toResponse(variant.pricing()));
         dto.setBarcode(variant.barcode());
+        dto.setImageUrl(variant.imageUrl());
         return dto;
     }
 
@@ -293,6 +294,7 @@ public class ProductDTOConverter {
             categoria.setQuantidade(summary.categoriaComMaisProdutos().count());
             dto.setCategoriaComMaisProdutos(categoria);
         }
+        dto.setTotalItensSalao(summary.totalItensSalao());
         return dto;
     }
 

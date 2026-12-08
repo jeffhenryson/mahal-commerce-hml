@@ -43,6 +43,28 @@ public interface OrderReportRepository {
      * bug de bind nulo de {@code Instant} em JPQL já documentado em
      * {@code OrderRepositoryImpl#findAll}.
      */
+    default List<OrderSummary.TopProduct> findTopProducts(SalesChannel channel, OrderStatus status,
+            Long customerId, Instant from, Instant to, int limit, boolean byQuantity) {
+        return findTopProducts(channel, status, customerId, from, to, limit, byQuantity, null);
+    }
+
+    /** Igual, só produtos ou só sessões ({@code kind}); {@code null} traz tudo. */
+    /**
+     * Essências mais usadas nas sessões do salão no período: {@code essence_sku} e {@code essence_sku2} das
+     * linhas de sessão fechadas em pedido pago (sem vendas de teste). {@code quantitySold} = sessões em que o
+     * sabor entrou; {@code revenue} nulo (a essência da sessão não é vendida à parte); kind {@code ESSENCIA}.
+     */
+    List<OrderSummary.TopProduct> findTopEssences(SalesChannel channel, Long customerId, Instant from, Instant to,
+            int limit, boolean byQuantity);
+
+    /** Catálogo e estoque dos SKUs (pai ou variação) do ranking, em lote. SKU sem produto não vem. */
+    java.util.Map<String, com.cernecommerce.core.domain.model.pedido.TopSeller.CatalogInfo> catalogInfo(
+            java.util.Collection<String> skus);
+
+    /** Nome das faixas de sessão por id ({@code SESS-<id>}), em lote. */
+    java.util.Map<Long, String> sessionTierNames(java.util.Collection<Long> ids);
+
     List<OrderSummary.TopProduct> findTopProducts(SalesChannel channel, OrderStatus status,
-            Long customerId, Instant from, Instant to, int limit, boolean byQuantity);
+            Long customerId, Instant from, Instant to, int limit, boolean byQuantity,
+            OrderSummary.TopProduct.Kind kind);
 }

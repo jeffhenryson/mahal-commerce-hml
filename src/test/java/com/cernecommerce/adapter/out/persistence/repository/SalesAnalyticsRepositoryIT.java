@@ -231,4 +231,19 @@ class SalesAnalyticsRepositoryIT {
         assertThat(goal.updatedBy()).isEqualTo("dono");
         assertThat(analytics.findGoal(YearMonth.of(2031, 2))).isEmpty();
     }
+
+    @Test
+    void metaGravaEApagaUnicornio() {
+        YearMonth mes = YearMonth.of(2031, 5);
+        analytics.saveGoal(new SalesGoal(mes, new BigDecimal("1000.00"), new BigDecimal("1300.00"), "dono",
+                Instant.now()));
+        em.flush();
+        em.clear();
+        assertThat(analytics.findGoal(mes).orElseThrow().stretchAmount()).isEqualByComparingTo("1300.00");
+
+        analytics.saveGoal(new SalesGoal(mes, new BigDecimal("1100.00"), "dono", Instant.now()));
+        em.flush();
+        em.clear();
+        assertThat(analytics.findGoal(mes).orElseThrow().stretchAmount()).isNull();
+    }
 }

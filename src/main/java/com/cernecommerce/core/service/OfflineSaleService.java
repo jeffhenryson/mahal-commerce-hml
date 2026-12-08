@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.event.AuditEvent;
 import com.cernecommerce.core.domain.exception.estoque.InsufficientStockException;
 import com.cernecommerce.core.domain.exception.estoque.ParentNotSellableException;
 import com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException;
 import com.cernecommerce.core.domain.exception.estoque.ReservedStockException;
 import com.cernecommerce.core.domain.exception.pagamento.InsufficientPaymentException;
 import com.cernecommerce.core.domain.exception.pagamento.PaymentExceedsOrderTotalException;
@@ -65,6 +66,7 @@ public class OfflineSaleService implements OfflineSaleUseCase {
         ERROR_CODES.put(ProductNotFoundException.class, "PRODUCT_NOT_FOUND");
         ERROR_CODES.put(ProductNotPricedException.class, "PRODUCT_NOT_PRICED");
         ERROR_CODES.put(ParentNotSellableException.class, "PARENT_NOT_SELLABLE");
+        ERROR_CODES.put(ProductNotForSaleException.class, "PRODUCT_NOT_FOR_SALE");
         ERROR_CODES.put(DiscountLimitExceededException.class, "DISCOUNT_LIMIT_EXCEEDED");
         ERROR_CODES.put(InsufficientPaymentException.class, "INSUFFICIENT_PAYMENT");
         ERROR_CODES.put(PaymentExceedsOrderTotalException.class, "PAYMENT_EXCEEDS_ORDER_TOTAL");

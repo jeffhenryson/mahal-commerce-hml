@@ -31,6 +31,9 @@ public class CategoryPatchRequest {
     /** V197 — categoria fora dos benefícios (sem cashback, sem resgate, sem desconto do chefe). Omitido não muda. */
     private Boolean cashbackExcluded;
 
+    /** EST-F060 — categoria de essências. Omitido não muda. */
+    private Boolean essencia;
+
     /**
      * V205 — cor no PDV. Omitido/nulo não muda; {@code ""} remove a cor; {@code "#RRGGBB"} troca.
      * A string vazia é a exceção à regra "nulo não mexe": sem ela não haveria como tirar a cor.

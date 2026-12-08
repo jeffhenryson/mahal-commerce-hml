@@ -65,6 +65,10 @@ import com.cernecommerce.core.domain.exception.estoque.InvalidOpenPackageUsesExc
 import com.cernecommerce.core.domain.exception.estoque.NotAPackagedSessionProductException;
 import com.cernecommerce.core.domain.exception.estoque.AutoReplaceInvalidLimitException;
 import com.cernecommerce.core.domain.exception.estoque.ProductArchivedException;
+import com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException;
+import com.cernecommerce.core.domain.exception.estoque.ProductIsKitComponentException;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException;
+import com.cernecommerce.core.domain.exception.estoque.ProductTypeChangeInvalidException;
 import com.cernecommerce.core.domain.exception.estoque.ProductHasStockHistoryException;
 import com.cernecommerce.core.domain.exception.estoque.ProductIsDraftException;
 import com.cernecommerce.core.domain.exception.estoque.ProductNotDraftException;
@@ -543,6 +547,32 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ProductArchivedException.class)
     public ResponseEntity<ApiError> handleProductArchived(ProductArchivedException ex, HttpServletRequest req) {
         return error(HttpStatus.CONFLICT, ex.getMessage(), "PRODUCT_ARCHIVED", req);
+    }
+
+    /** EST-F055 — item de uso do salão em caminho de venda (PDV, mesa, app, troca). */
+    @ExceptionHandler(ProductNotForSaleException.class)
+    public ResponseEntity<ApiError> handleProductNotForSale(ProductNotForSaleException ex, HttpServletRequest req) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), "PRODUCT_NOT_FOR_SALE", req);
+    }
+
+    /** EST-F055 — o PATCH do produto só troca o tipo entre SIMPLES e USO_SALAO. */
+    @ExceptionHandler(ProductTypeChangeInvalidException.class)
+    public ResponseEntity<ApiError> handleProductTypeChangeInvalid(ProductTypeChangeInvalidException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), "PRODUCT_TYPE_CHANGE_INVALID", req);
+    }
+
+    /** EST-F055 — componente de kit não vira item do salão. */
+    @ExceptionHandler(ProductIsKitComponentException.class)
+    public ResponseEntity<ApiError> handleProductIsKitComponent(ProductIsKitComponentException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "PRODUCT_IS_KIT_COMPONENT", req);
+    }
+
+    /** EST-F057 — mesclar categoria/marca nela mesma: CATEGORY_MERGE_SAME ou BRAND_MERGE_SAME. */
+    @ExceptionHandler(MergeIntoSelfException.class)
+    public ResponseEntity<ApiError> handleMergeIntoSelf(MergeIntoSelfException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), ex.code(), req);
     }
 
     @ExceptionHandler(SkuArchivedException.class)
@@ -1805,6 +1835,18 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleInvalidSalesGoalAmount(
             com.cernecommerce.core.domain.exception.pedido.InvalidSalesGoalAmountException ex, HttpServletRequest req) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_AMOUNT", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.pedido.InvalidSalesGoalStretchException.class)
+    public ResponseEntity<ApiError> handleInvalidSalesGoalStretch(
+            com.cernecommerce.core.domain.exception.pedido.InvalidSalesGoalStretchException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_STRETCH_AMOUNT", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.pedido.ClosedMonthGoalException.class)
+    public ResponseEntity<ApiError> handleClosedMonthGoal(
+            com.cernecommerce.core.domain.exception.pedido.ClosedMonthGoalException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "CLOSED_MONTH_GOAL", req);
     }
 
     @ExceptionHandler(com.cernecommerce.core.domain.exception.pedido.SalesGoalNotFoundException.class)

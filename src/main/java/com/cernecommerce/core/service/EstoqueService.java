@@ -4,6 +4,10 @@ import com.cernecommerce.core.domain.event.AuditEvent;
 import com.cernecommerce.core.domain.model.Money;
 import com.cernecommerce.core.ports.out.event.AuditEventPublisherPort;
 import com.cernecommerce.core.domain.exception.estoque.BarcodeNotFoundException;
+import com.cernecommerce.core.domain.exception.estoque.MergeIntoSelfException;
+import com.cernecommerce.core.domain.exception.estoque.ProductIsKitComponentException;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException;
+import com.cernecommerce.core.domain.exception.estoque.ProductTypeChangeInvalidException;
 import com.cernecommerce.core.domain.exception.pdv.SessionTierNotFoundException;
 import com.cernecommerce.core.domain.exception.pdv.SessionTierRequiredException;
 import com.cernecommerce.core.ports.out.pdv.SessionMenuRepository;
@@ -100,6 +104,7 @@ import com.cernecommerce.core.domain.model.estoque.ProductAttribute;
 import com.cernecommerce.core.domain.model.estoque.ProductFilter;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
 import com.cernecommerce.core.domain.model.estoque.ProductStatus;
+import com.cernecommerce.core.domain.model.estoque.ProductAvailability;
 import com.cernecommerce.core.domain.model.estoque.ProductType;
 import com.cernecommerce.core.domain.model.estoque.ProductVariant;
 import com.cernecommerce.core.domain.model.estoque.SessionModalityFlags;
@@ -485,15 +490,49 @@ public class EstoqueService implements EstoqueUseCase {
 
     @Override
     @Transactional
+    public boolean setTestProduct(String sku, boolean testProduct) {
+        boolean anterior = productRepository.findTestProduct(sku)
+                .orElseThrow(() -> new ProductNotFoundException(sku));
+        if (anterior != testProduct) {
+            productRepository.updateTestProduct(sku, testProduct);
+        }
+        return anterior;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isTestProduct(String sku) {
+        return productRepository.findTestProduct(sku).orElse(false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> listTestProductSkus() {
+        return productRepository.findTestProductSkus();
+    }
+
+    @Override
+    @Transactional
     public Product updateProduct(String sku, String name, String category, Pricing pricing, String brand,
             String imageUrl, Boolean onSale, Boolean superPromo, String description, String videoUrl,
             List<String> images, List<ProductAttribute> attributes, Long categoryId, String barcode,
             MeasurementUnit unit, Boolean sampleProduct, Boolean kitComponentEligible, Boolean visibleInPos,
             Boolean visibleInMarketplace, ProductStatus status, Long brandId,
-            TableSessionCommand tableSession) {
+            TableSessionCommand tableSession, ProductType type) {
         TableSessionCommand mesa = TableSessionCommand.orEmpty(tableSession);
         Product current = productRepository.findBySku(sku)
                 .orElseThrow(() -> new ProductNotFoundException(sku));
+        // EST-F055 — reclassificação SIMPLES ↔ USO_SALAO. Repetir o tipo atual (o form reenvia
+        // tudo) passa, inclusive KIT.
+        boolean changesType = type != null && type != current.type();
+        if (changesType) {
+            if (type == ProductType.KIT || current.isKit()) {
+                throw new ProductTypeChangeInvalidException(sku, current.type(), type);
+            }
+            if (type == ProductType.USO_SALAO && isAnySkuUsedAsComponent(current)) {
+                throw new ProductIsKitComponentException(sku);
+            }
+        }
         // EST-F054 — entrar ou sair de ARQUIVADO é archive/restore, nunca PATCH: são eles que gravam e
         // limpam archived_at/by. Repetir o status atual (o form reenvia tudo) passa.
         if (status != null && status != current.status()
@@ -507,6 +546,12 @@ public class EstoqueService implements EstoqueUseCase {
             throw new DraftLimitReachedException();
         }
         Product updated = current.withDetails(name, category, brand, imageUrl, description, videoUrl);
+        // EST-F055 — o tipo vai antes dos flags: virando USO_SALAO, todo with* seguinte passa pelo
+        // construtor de Product, que mantém os flags de canal em false; voltando a SIMPLES, os flags
+        // mandados no mesmo PATCH valem.
+        if (changesType) {
+            updated = updated.withType(type);
+        }
         if (status != null) {
             updated = updated.withStatus(status);
         }
@@ -596,6 +641,14 @@ public class EstoqueService implements EstoqueUseCase {
         return productRepository.save(updated);
     }
 
+    /** EST-F055 — o produto ou alguma variação dele entra em receita de kit. */
+    private boolean isAnySkuUsedAsComponent(Product product) {
+        if (kitComponentRepository.isUsedAsComponent(product.sku())) {
+            return true;
+        }
+        return product.variants().stream().anyMatch(v -> kitComponentRepository.isUsedAsComponent(v.sku()));
+    }
+
     @Override
     @Transactional
     public Product addVariants(String sku, List<ProductVariant> newVariants) {
@@ -639,14 +692,17 @@ public class EstoqueService implements EstoqueUseCase {
     @Override
     @Transactional
     public Product updateVariant(String productSku, String variantSku, Boolean active,
-            List<ProductAttribute> attributes, Pricing pricing, String barcode) {
+            List<ProductAttribute> attributes, Pricing pricing, String barcode, String imageUrl) {
         Product current = productRepository.findBySku(productSku)
                 .orElseThrow(() -> new ProductNotFoundException(productSku));
         ProductVariant target = current.variants().stream()
                 .filter(v -> v.sku().equals(variantSku))
                 .findFirst()
                 .orElseThrow(() -> new ProductVariantNotFoundException(productSku, variantSku));
-        if (barcode != null && !barcode.equals(target.barcode()) && productRepository.existsByBarcode(barcode)) {
+        // EST-F059 — vazio LIMPA o código, mesma convenção do PATCH do produto (PDV-F045).
+        boolean clearBarcode = barcode != null && barcode.isEmpty();
+        if (barcode != null && !clearBarcode && !barcode.equals(target.barcode())
+                && productRepository.existsByBarcode(barcode)) {
             throw new DuplicateBarcodeException(barcode);
         }
         ProductVariant updated = target;
@@ -656,8 +712,14 @@ public class EstoqueService implements EstoqueUseCase {
         if (attributes != null) {
             updated = updated.withAttributes(attributes);
         }
-        if (barcode != null) {
+        if (clearBarcode) {
+            updated = updated.withBarcode(null);
+        } else if (barcode != null) {
             updated = updated.withBarcode(barcode);
+        }
+        // EST-F056 — foto da variação: nulo mantém, vazio apaga (o canal volta a usar a capa).
+        if (imageUrl != null) {
+            updated = updated.withImageUrl(imageUrl.isEmpty() ? null : imageUrl);
         }
         if (pricing != null) {
             // withPatch e não substituição, mesma razão de updateProduct: um PATCH que manda só
@@ -787,18 +849,18 @@ public class EstoqueService implements EstoqueUseCase {
     @Override
     @Transactional
     public Category createCategory(String name, boolean featured, int displayOrder, boolean cigarette,
-            boolean cashbackExcluded, String color) {
+            boolean cashbackExcluded, String color, boolean essencia) {
         categoryRepository.findByName(name).ifPresent(existing -> {
             throw new DuplicateCategoryNameException(name);
         });
         return categoryRepository.save(Category.create(name, featured, displayOrder, cigarette, cashbackExcluded,
-                color));
+                color, essencia));
     }
 
     @Override
     @Transactional
     public Category updateCategory(Long id, String name, Boolean featured, Integer displayOrder,
-            Boolean cigarette, Boolean cashbackExcluded, String color) {
+            Boolean cigarette, Boolean cashbackExcluded, String color, Boolean essencia) {
         Category current = categoryRepository.findById(id)
                 .orElseThrow(() -> new CategoryNotFoundException(id));
         if (name != null) {
@@ -811,7 +873,7 @@ public class EstoqueService implements EstoqueUseCase {
                     });
         }
         Category updated = categoryRepository.save(current.withDetails(name, featured, displayOrder, cigarette,
-                cashbackExcluded, color));
+                cashbackExcluded, color, essencia));
         if (name != null && !name.equals(current.name())) {
             // Propaga para a coluna denormalizada dos produtos vinculados. Sem isso a vitrine
             // passaria a exibir o nome antigo e a ordenar pelo novo.
@@ -832,8 +894,10 @@ public class EstoqueService implements EstoqueUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<Category> listCategories(int page, int size) {
-        return categoryRepository.findAll(page, size);
+    public PageResult<Category> listCategories(String search, int page, int size) {
+        return search == null || search.isBlank()
+                ? categoryRepository.findAll(page, size)
+                : categoryRepository.findByNameContaining(search, page, size);
     }
 
     @Override
@@ -857,6 +921,38 @@ public class EstoqueService implements EstoqueUseCase {
             throw new CategoryHasProductsException(id, productCount);
         }
         categoryRepository.deleteById(id);
+    }
+
+    @Override
+    @Transactional
+    public int mergeCategory(Long sourceId, Long targetId, String username) {
+        if (sourceId.equals(targetId)) {
+            throw new MergeIntoSelfException(MergeIntoSelfException.Kind.CATEGORY, sourceId);
+        }
+        Category source = categoryRepository.findById(sourceId)
+                .orElseThrow(() -> new CategoryNotFoundException(sourceId));
+        Category target = categoryRepository.findById(targetId)
+                .orElseThrow(() -> new CategoryNotFoundException(targetId));
+        // EST-F057 — mesmo efeito do rename sobre os produtos, mais os legados só com o texto. As FKs
+        // de kit e de pedido de produto vão antes do delete, senão ele falha (kit_template_step é
+        // NOT NULL sem ON DELETE).
+        int moved = productRepository.moveCategory(source.id(), source.name(), target.id(), target.name());
+        categoryRepository.reassignReferences(source.id(), target.id());
+        categoryRepository.deleteById(source.id());
+        auditEvents.publish(AuditEvent.of(AuditEvent.EventType.CATEGORY_MERGED, username,
+                mergeDetails(source.id(), source.name(), target.id(), target.name(), moved)));
+        return moved;
+    }
+
+    private static Map<String, Object> mergeDetails(Long fromId, String fromName, Long toId, String toName,
+            int moved) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("fromId", String.valueOf(fromId));
+        details.put("fromName", fromName);
+        details.put("toId", String.valueOf(toId));
+        details.put("toName", toName);
+        details.put("produtosMovidos", moved);
+        return details;
     }
 
     /**
@@ -955,6 +1051,23 @@ public class EstoqueService implements EstoqueUseCase {
             throw new BrandHasProductsException(id, productCount);
         }
         brandRepository.deleteById(id);
+    }
+
+    @Override
+    @Transactional
+    public int mergeBrand(Long sourceId, Long targetId, String username) {
+        if (sourceId.equals(targetId)) {
+            throw new MergeIntoSelfException(MergeIntoSelfException.Kind.BRAND, sourceId);
+        }
+        Brand source = brandRepository.findById(sourceId).orElseThrow(() -> new BrandNotFoundException(sourceId));
+        Brand target = brandRepository.findById(targetId).orElseThrow(() -> new BrandNotFoundException(targetId));
+        // EST-F057 — mesma régua de mergeCategory.
+        int moved = productRepository.moveBrand(source.id(), source.name(), target.id(), target.name());
+        brandRepository.reassignReferences(source.id(), target.id());
+        brandRepository.deleteById(source.id());
+        auditEvents.publish(AuditEvent.of(AuditEvent.EventType.BRAND_MERGED, username,
+                mergeDetails(source.id(), source.name(), target.id(), target.name(), moved)));
+        return moved;
     }
 
     /**
@@ -1148,6 +1261,10 @@ public class EstoqueService implements EstoqueUseCase {
         if (product.isArchived()) {
             throw new ProductArchivedException(sku);
         }
+        // EST-F055 — item de uso do salão tem estoque, mas não é vendido: mesmo ponto único.
+        if (product.isUsoSalao()) {
+            throw new ProductNotForSaleException(sku);
+        }
         // EST-F036 — a base de um produto com variações não se vende (PDV, mesa, checkout): todos os
         // caminhos de venda resolvem o item por aqui, e a recusa sai antes de qualquer gravação.
         if (!product.isSellable(sku)) {
@@ -1249,13 +1366,16 @@ public class EstoqueService implements EstoqueUseCase {
     @Transactional(readOnly = true)
     public EstoqueSummary getSummary() {
         ReorderAlertCounts alerts = reorderPointRepository.countAlerts();
+        // EST-F055 — totalProdutos conta só o que se vende; item do salão vai para o próprio total.
+        // O valor em estoque continua somando tudo: é patrimônio guardado, vendido ou não.
         return new EstoqueSummary(
                 productRepository.countProducts(),
                 productRepository.countVariants(),
                 stockBalanceRepository.sumInventoryValueAtCost(),
                 alerts.criticos(),
                 alerts.atencao(),
-                productRepository.findCategoryWithMostProducts().orElse(null));
+                productRepository.findCategoryWithMostProducts().orElse(null),
+                productRepository.countUsoSalao());
     }
 
     @Override
@@ -1266,6 +1386,35 @@ public class EstoqueService implements EstoqueUseCase {
         return productRepository.findByBarcode(barcode)
                 .filter(product -> !product.isArchived())
                 .orElseThrow(() -> new BarcodeNotFoundException(barcode));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProductAvailability checkAvailability(String sku, String barcode) {
+        // EST-F058 — arquivados entram de propósito: continuam reservando SKU e código de barras, e
+        // o operador só descobria isso no 409 do salvar. findByAnySku já os enxerga; o by-barcode
+        // público os filtra, por isso aqui vai direto ao repositório.
+        ProductAvailability.Check skuCheck = sku == null ? null
+                : productRepository.findByAnySku(sku)
+                        .map(p -> ProductAvailability.Check.ocupado(usedBy(p, sku, null)))
+                        .orElseGet(ProductAvailability.Check::livre);
+        ProductAvailability.Check barcodeCheck = barcode == null ? null
+                : productRepository.findByBarcode(barcode)
+                        .map(p -> ProductAvailability.Check.ocupado(usedBy(p, null, barcode)))
+                        .orElseGet(ProductAvailability.Check::livre);
+        return new ProductAvailability(skuCheck, barcodeCheck);
+    }
+
+    /** O SKU que de fato ocupa o valor: o da variação quando é ela, senão o do pai. */
+    private static ProductAvailability.UsedBy usedBy(Product product, String sku, String barcode) {
+        String holder = product.sku();
+        for (ProductVariant variant : product.variants()) {
+            if ((sku != null && sku.equals(variant.sku())) || (barcode != null && barcode.equals(variant.barcode()))) {
+                holder = variant.sku();
+                break;
+            }
+        }
+        return new ProductAvailability.UsedBy(holder, product.name(), product.isArchived());
     }
 
     @Override
@@ -3010,6 +3159,10 @@ public class EstoqueService implements EstoqueUseCase {
         if (kit.isPreAssembledKit()) {
             throw KitPreAssembledNoRecipeException.onExisting(kitSku);
         }
+        // EST-F055 — item do salão não é vendido, então não vira kit.
+        if (kit.isUsoSalao()) {
+            throw new ProductTypeChangeInvalidException(kitSku, kit.type(), ProductType.KIT);
+        }
         if (components == null || components.isEmpty()) {
             throw new EmptyKitRecipeException(kitSku);
         }
@@ -3052,7 +3205,8 @@ public class EstoqueService implements EstoqueUseCase {
             }
             Product component = productRepository.findByAnySku(componentSku)
                     .orElseThrow(() -> new ProductNotFoundException(componentSku));
-            if (component.isKit()) {
+            // EST-F055 — componente é SIMPLES: nem kit nem item do salão.
+            if (component.type() != ProductType.SIMPLES) {
                 throw new KitComponentNotSimpleException(kitSku, componentSku, component.type());
             }
             if (!component.kitComponentEligible()) {

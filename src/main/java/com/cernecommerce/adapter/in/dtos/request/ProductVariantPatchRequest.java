@@ -37,9 +37,20 @@ public class ProductVariantPatchRequest {
     @Valid
     private PricingRequest pricing;
 
-    /** Código de barras/EAN próprio da variação. Nulo mantém o atual. */
-    @Pattern(regexp = "^[0-9]{8,14}$", message = "barcode deve ter entre 8 e 14 dígitos numéricos")
+    /**
+     * Código de barras/EAN próprio da variação. Nulo mantém o atual; vazio ({@code ""}) apaga
+     * (EST-F059, mesma convenção do {@code barcode} do produto).
+     */
+    @Pattern(regexp = "^$|^[0-9]{8,14}$",
+            message = "barcode deve ter entre 8 e 14 dígitos numéricos, ou vazio para apagar")
     private String barcode;
+
+    /**
+     * EST-F056 — foto própria da variação. Nulo mantém a atual; vazio ({@code ""}) apaga e o canal
+     * volta a usar a capa do produto.
+     */
+    @Size(max = 2048)
+    private String imageUrl;
 
     /** Contraparte de {@code ProductPatchRequest.touchesPricing()}, usada pelo mesmo {@code @PreAuthorize}. */
     public boolean touchesPricing() {

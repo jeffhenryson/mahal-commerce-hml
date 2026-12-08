@@ -26,6 +26,10 @@ public class SalesGoalEntity {
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal amount;
 
+    /** Unicórnio: meta ousada, opcional (V216). */
+    @Column(name = "stretch_amount", precision = 14, scale = 2)
+    private BigDecimal stretchAmount;
+
     @Column(name = "updated_by", nullable = false, length = 80)
     private String updatedBy;
 

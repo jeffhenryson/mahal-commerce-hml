@@ -209,7 +209,7 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
      */
     @Query("SELECT p.id FROM ProductEntity p "
             + "LEFT JOIN ProductCategoryEntity c ON c.id = p.categoryId "
-            + "WHERE p.active = TRUE AND p.status = 'ATIVO' "
+            + "WHERE p.active = TRUE AND p.status = 'ATIVO' AND p.type <> 'USO_SALAO' "
             + "AND (p.salePrice IS NOT NULL OR (p.costPrice IS NOT NULL AND p.markupPercent IS NOT NULL)) "
             + "AND (:onSale IS NULL OR p.onSale = :onSale) "
             + "AND (:visible IS NULL OR p.visibleInMarketplace = :visible) "
@@ -230,9 +230,22 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
 
     /** ECM-F013 — liga ou desliga o produto no app em lote (Central de Pedidos). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE ProductEntity p SET p.visibleInMarketplace = :visible WHERE p.sku IN :skus")
+    // EST-F055 — item do salão nunca vai para o app; o update em massa não passa pelo domínio.
+    @Query("UPDATE ProductEntity p SET p.visibleInMarketplace = :visible "
+            + "WHERE p.sku IN :skus AND p.type <> 'USO_SALAO'")
     int updateVisibleInMarketplace(@Param("skus") java.util.Collection<String> skus,
             @Param("visible") boolean visible);
+
+    /** V219 — marca/desmarca Produto teste. Nativa porque a coluna é só leitura na entity. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "UPDATE product SET test_product = :testProduct WHERE sku = :sku", nativeQuery = true)
+    int updateTestProduct(@Param("sku") String sku, @Param("testProduct") boolean testProduct);
+
+    @Query("SELECT p.testProduct FROM ProductEntity p WHERE p.sku = :sku")
+    java.util.Optional<Boolean> findTestProductBySku(@Param("sku") String sku);
+
+    @Query("SELECT p.sku FROM ProductEntity p WHERE p.testProduct = true ORDER BY p.name")
+    List<String> findTestProductSkus();
 
     @Query("SELECT DISTINCT p FROM ProductEntity p LEFT JOIN FETCH p.variants v "
             + "WHERE p.id IN :ids ORDER BY p.id")
@@ -240,11 +253,16 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
 
     // EST-F022 — GET /estoque/summary. COUNT(v) e não v.id: variantes sem atributos ainda contam.
     // EST-F054: só produto publicado conta — rascunho e arquivado não são mercadoria da loja.
-    @Query("SELECT COUNT(v) FROM ProductVariantEntity v WHERE v.product.status = 'ATIVO'")
+    // EST-F055: item do salão fica fora dos totais de catálogo e tem contagem própria.
+    @Query("SELECT COUNT(v) FROM ProductVariantEntity v WHERE v.product.status = 'ATIVO' "
+            + "AND v.product.type <> 'USO_SALAO'")
     long countVariants();
 
-    @Query("SELECT COUNT(p) FROM ProductEntity p WHERE p.status = 'ATIVO'")
+    @Query("SELECT COUNT(p) FROM ProductEntity p WHERE p.status = 'ATIVO' AND p.type <> 'USO_SALAO'")
     long countPublished();
+
+    @Query("SELECT COUNT(p) FROM ProductEntity p WHERE p.status = 'ATIVO' AND p.type = 'USO_SALAO'")
+    long countPublishedUsoSalao();
 
     // Categoria com mais produtos vinculados, para o KPI de resumo. Só considera categoryId
     // preenchido — produto sem vínculo não participa da contagem por categoria nenhuma.
@@ -259,4 +277,23 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE ProductEntity p SET p.category = :newName WHERE p.categoryId = :categoryId")
     int renameCategory(@Param("categoryId") Long categoryId, @Param("newName") String newName);
+
+    /**
+     * EST-F057 — move para a categoria alvo os produtos da origem: os vinculados pelo id e os
+     * legados sem vínculo cujo texto é o nome da origem (o rename não alcança esses).
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE ProductEntity p SET p.categoryId = :targetId, p.category = :targetName "
+            + "WHERE p.categoryId = :sourceId "
+            + "   OR (p.categoryId IS NULL AND LOWER(p.category) = LOWER(:sourceName))")
+    int moveCategory(@Param("sourceId") Long sourceId, @Param("sourceName") String sourceName,
+            @Param("targetId") Long targetId, @Param("targetName") String targetName);
+
+    /** EST-F057 — mesmo de {@link #moveCategory}, para marca. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE ProductEntity p SET p.brandId = :targetId, p.brand = :targetName "
+            + "WHERE p.brandId = :sourceId "
+            + "   OR (p.brandId IS NULL AND LOWER(p.brand) = LOWER(:sourceName))")
+    int moveBrand(@Param("sourceId") Long sourceId, @Param("sourceName") String sourceName,
+            @Param("targetId") Long targetId, @Param("targetName") String targetName);
 }

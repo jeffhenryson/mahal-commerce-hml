@@ -841,7 +841,8 @@ public class SalaoAutoatendimentoService implements SalaoAutoatendimentoUseCase 
         for (int page = 0; ; page++) {
             PageResult<Product> pagina = estoqueUseCase.listProducts(page, PAGINA_CATALOGO, filtro,
                     ProductSortField.ID, SortDirection.ASC);
-            todos.addAll(pagina.content());
+            // EST-F055 — item de uso do salão não é cardápio.
+            pagina.content().stream().filter(p -> !p.isUsoSalao()).forEach(todos::add);
             if (page + 1 >= pagina.totalPages() || pagina.content().isEmpty()) return todos;
         }
     }

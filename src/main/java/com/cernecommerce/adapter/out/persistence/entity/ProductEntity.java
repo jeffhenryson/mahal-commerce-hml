@@ -173,6 +173,13 @@ public class ProductEntity {
     @Column(name = "sample_product", nullable = false)
     private boolean sampleProduct;
 
+    // Produto teste (V219): venda com ele sai dos indicadores. Só leitura aqui de propósito — o save do
+    // produto monta a entity a partir do domínio, que não carrega a flag, e zeraria a marcação a cada
+    // edição. A escrita é a UPDATE nativa de ProductJpaRepository.updateTestProduct.
+    @Column(name = "test_product", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean testProduct;
+
     // Elegível a entrar como componente de kit (opt-in) — checado em EstoqueService.defineKitRecipe.
     @Column(name = "kit_component_eligible", nullable = false)
     private boolean kitComponentEligible;

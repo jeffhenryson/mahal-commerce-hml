@@ -29,4 +29,11 @@ public class ProductVariantRequest {
     /** Código de barras/EAN próprio da variação, opcional. Único quando informado. */
     @Pattern(regexp = "^[0-9]{8,14}$", message = "barcode deve ter entre 8 e 14 dígitos numéricos")
     private String barcode;
+
+    /**
+     * EST-F056 — foto própria da variação, opcional. Mesmo upload do produto
+     * ({@code POST /estoque/products/images}); sem ela, o PDV e o app usam a capa do produto.
+     */
+    @Size(max = 2048)
+    private String imageUrl;
 }

@@ -210,7 +210,7 @@ public class FerramentasAnalise implements ProvedorFerramentas {
         boolean porQuantidade = porQuantidade(in);
         int limite = limite(in, 10, 20);
         List<TopProductResponseDTO> produtos = corpo(orders.getTopProducts(null, null, inicioDoDia(de), fimDoDia(ate),
-                limite, porQuantidade ? "quantity" : "revenue"));
+                limite, porQuantidade ? "quantity" : "revenue", null, null, null));
 
         ArrayNode itens = objeto().arrayNode();
         List<List<String>> linhas = new ArrayList<>();

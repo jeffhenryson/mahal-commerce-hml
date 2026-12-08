@@ -153,9 +153,12 @@ public class ProductRequest {
     private Long sessionTierId;
 
     /**
-     * {@code SIMPLES} ou {@code KIT}. Omitido, nasce {@code SIMPLES} — comportamento anterior a
-     * EST-F023 preservado. {@code KIT} não pode vir com {@code variants} nem com
-     * {@code initialStock}: kit não tem grade nem saldo próprio.
+     * {@code SIMPLES}, {@code KIT} ou {@code USO_SALAO}. Omitido, nasce {@code SIMPLES} —
+     * comportamento anterior a EST-F023 preservado. {@code KIT} não pode vir com {@code variants}
+     * nem com {@code initialStock}: kit não tem grade nem saldo próprio. {@code USO_SALAO}
+     * (EST-F055) é item de uso interno do salão: tem estoque, não é vendido, e os flags
+     * {@code visibleInPos}, {@code visibleInMarketplace}, {@code availableForTable} e
+     * {@code kitComponentEligible} são gravados como {@code false} seja qual for o valor enviado.
      */
     private ProductType type;
 

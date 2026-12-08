@@ -28,6 +28,9 @@ public interface BrandRepository {
     /** Marcas cujo nome contém {@code search} (sem diferenciar maiúsculas), ordenadas por nome. */
     PageResult<Brand> findByNameContaining(String search, int page, int size);
 
+    /** EST-F057 — repontua para {@code targetId} os itens de kit pré-montado da marca {@code sourceId}. */
+    void reassignReferences(Long sourceId, Long targetId);
+
     /** Marcas ativas, ordenadas por nome. */
     List<Brand> findActiveOrdered();
 

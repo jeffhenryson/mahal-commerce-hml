@@ -128,4 +128,17 @@ class CategoryTest {
 
         assertThat(comCor.withActive(false).color()).isEqualTo("#F5B638");
     }
+
+    // ===== EST-F060: marcação de essência =====
+
+    @Test
+    void essencia_nasceFalsaPorPadrao_eWithDetailsNuloNaoMexe() {
+        Category c = Category.create("Essências", false, 0, false, false, null, true);
+
+        assertThat(Category.create("Narguilé").essencia()).isFalse();
+        assertThat(c.essencia()).isTrue();
+        assertThat(c.withDetails("Essências 50g", null, null, null, null, null, null).essencia()).isTrue();
+        assertThat(c.withDetails(null, null, null, null, null, null, false).essencia()).isFalse();
+        assertThat(c.withActive(false).essencia()).isTrue();
+    }
 }

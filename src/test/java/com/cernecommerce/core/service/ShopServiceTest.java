@@ -26,6 +26,7 @@ import com.cernecommerce.core.domain.exception.estoque.DefaultWarehouseNotConfig
 import com.cernecommerce.core.domain.exception.estoque.InsufficientStockException;
 import com.cernecommerce.core.domain.exception.estoque.InvalidKitSelectionException;
 import com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotForSaleException;
 import com.cernecommerce.core.domain.exception.pedido.OrderNotFoundException;
 import com.cernecommerce.core.domain.exception.pedido.ProductNotPricedException;
 import com.cernecommerce.core.domain.exception.user.EmailAlreadyExistsException;
@@ -390,6 +391,8 @@ class ShopServiceTest {
         stubAuthenticatedCustomer();
         when(estoqueUseCase.findPricingBySku("ESS-001"))
                 .thenReturn(Pricing.of(new BigDecimal("15.00"), null, new BigDecimal("30.00")));
+        when(estoqueUseCase.findProductBySku("ESS-001")).thenReturn(Product.of(1L, "ESS-001", "Essência",
+                "essencia", true, List.of(), Pricing.of(new BigDecimal("15.00"), null, new BigDecimal("30.00"))));
         Cart cart = Cart.of(1L, CUSTOMER_ID, List.of(new CartItem("ESS-001", new BigDecimal("3"))), Instant.now());
         when(cartRepository.upsertItem(CUSTOMER_ID, "ESS-001", new BigDecimal("3"))).thenReturn(cart);
         when(estoqueUseCase.getDefaultWarehouse()).thenReturn(WAREHOUSE);
@@ -409,6 +412,20 @@ class ShopServiceTest {
 
         assertThatThrownBy(() -> shopService.upsertCartItem(USERNAME, "ESS-002", BigDecimal.ONE))
                 .isInstanceOf(ProductNotPricedException.class);
+        verify(cartRepository, never()).upsertItem(any(), any(), any());
+    }
+
+    @Test
+    void upsertCartItem_recusaItemDeUsoDoSalao() {
+        // EST-F055 — item do salão tem preço de custo, mas não é vendido: nem entra no carrinho.
+        stubAuthenticatedCustomer();
+        Pricing preco = Pricing.of(new BigDecimal("15.00"), null, new BigDecimal("30.00"));
+        when(estoqueUseCase.findPricingBySku("SAL-001")).thenReturn(preco);
+        when(estoqueUseCase.findProductBySku("SAL-001")).thenReturn(Product.of(1L, "SAL-001", "Papel alumínio",
+                "salao", true, List.of(), preco, ProductType.USO_SALAO));
+
+        assertThatThrownBy(() -> shopService.upsertCartItem(USERNAME, "SAL-001", BigDecimal.ONE))
+                .isInstanceOf(ProductNotForSaleException.class);
         verify(cartRepository, never()).upsertItem(any(), any(), any());
     }
 

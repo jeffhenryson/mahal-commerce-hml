@@ -41,6 +41,7 @@ import com.cernecommerce.core.domain.model.ecommerce.AtendimentoPedidoApp;
 import com.cernecommerce.core.ports.in.ReceivableUseCase;
 import com.cernecommerce.core.domain.model.crm.Customer;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -251,7 +252,12 @@ public class OrdersController {
             description = "from/to são opcionais: omitidos, considera o histórico completo (sem "
                     + "o teto de 366 dias de /summary — pedir o histórico inteiro é o próprio "
                     + "caso de uso). Mesma regra de pagamento confirmado de /summary: só conta "
-                    + "pedidos PAGO em diante, exceto REEMBOLSADO.")
+                    + "pedidos PAGO em diante, exceto REEMBOLSADO, e sem vendas de teste (V219). "
+                    + "Empate desempata pelo outro critério (faturamento ↔ quantidade). "
+                    + "Cada item traz também o card do carrossel do Dashboard: tipo, imageUrl, brand, "
+                    + "categoryName, estoque/estoqueMinimo/estoqueCritico (aba Produtos) e posicaoAnterior "
+                    + "(com prevFrom/prevTo). kind=ESSENCIA ranqueia os sabores mais usados nas sessões "
+                    + "(exige from/to; revenue nulo).")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "from depois de to, intervalo maior que o teto (quando ambos informados), ou sortBy inválido", content = @Content)
@@ -264,10 +270,16 @@ public class OrdersController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int limit,
-            @RequestParam(defaultValue = "revenue") @Pattern(regexp = "revenue|quantity") String sortBy) {
-        List<OrderSummary.TopProduct> topProducts = orderReportUseCase.getTopProducts(channel, null,
-                customerId, from, to, limit, "quantity".equals(sortBy));
-        return ResponseEntity.ok(orderConverter.toTopProductsResponse(topProducts));
+            @RequestParam(defaultValue = "revenue") @Pattern(regexp = "revenue|quantity") String sortBy,
+            @Parameter(description = "PRODUTO: só produtos do catálogo. SESSAO: sessões de narguilé e adicionais. "
+                    + "ESSENCIA: sabores mais usados nas sessões. Omitido: tudo.")
+            @RequestParam(required = false) OrderSummary.TopProduct.Kind kind,
+            @Parameter(description = "Início do período anterior equivalente, para posicaoAnterior (tendência)")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant prevFrom,
+            @Parameter(description = "Fim do período anterior equivalente")
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant prevTo) {
+        return ResponseEntity.ok(orderConverter.toTopSellersResponse(orderReportUseCase.getTopSellers(channel,
+                customerId, from, to, limit, "quantity".equals(sortBy), kind, prevFrom, prevTo)));
     }
 
     @Operation(summary = "Detalha um pedido, com custo e margem por item")

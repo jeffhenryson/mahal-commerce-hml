@@ -236,8 +236,9 @@ public class KitBuilderService implements KitBuilderUseCase {
      * ele explodiria em componentes que o cliente não escolheu.
      */
     private static boolean isSellableInKit(Product product, KitChannel channel) {
-        // EST-F054 — status != ATIVO cobre rascunho e arquivado.
-        if (!product.active() || product.status() != ProductStatus.ATIVO || product.type() == ProductType.KIT) {
+        // EST-F054 — status != ATIVO cobre rascunho e arquivado. EST-F055 — só SIMPLES: nem kit nem
+        // item do salão.
+        if (!product.active() || product.status() != ProductStatus.ATIVO || product.type() != ProductType.SIMPLES) {
             return false;
         }
         return channel == KitChannel.PDV ? product.visibleInPos() : product.visibleInMarketplace();

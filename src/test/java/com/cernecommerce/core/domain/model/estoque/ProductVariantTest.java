@@ -124,4 +124,17 @@ class ProductVariantTest {
         assertThat(updated.active()).isFalse();
         assertThat(updated.attributes()).hasSize(1);
     }
+
+    // ===== EST-F056: foto da variação =====
+
+    @Test
+    void imageUrl_vazioViraNulo_eWithersPreservam() {
+        ProductVariant v = ProductVariant.create("ESS-01-A", List.of()).withImageUrl("https://cdn/a.png");
+
+        assertThat(v.imageUrl()).isEqualTo("https://cdn/a.png");
+        assertThat(v.withBarcode("7891234567890").imageUrl()).isEqualTo("https://cdn/a.png");
+        assertThat(v.withActive(false).imageUrl()).isEqualTo("https://cdn/a.png");
+        assertThat(v.withImageUrl("").imageUrl()).isNull();
+        assertThat(v.withImageUrl(null).imageUrl()).isNull();
+    }
 }

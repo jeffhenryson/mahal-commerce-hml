@@ -35,6 +35,7 @@ public class UserMetricsRepositoryImpl implements UserMetricsRepository {
                 FROM OrderEntity o, CashRegisterSessionEntity s
                 WHERE s.id = o.sessionId AND s.operator = :operator AND o.status IN :paid
                   AND o.createdAt >= :from AND o.createdAt <= :to
+                """ + VendaTeste.JPQL_O + """
                 """, Object[].class)
                 .setParameter("operator", operator).setParameter("paid", PAID)
                 .setParameter("from", from).setParameter("to", to)

@@ -455,7 +455,7 @@ public class FerramentasEstoque implements ProvedorFerramentas {
             return null;
         }
         for (int page = 0; page < 5; page++) {
-            PageResult<CategoryResponseDTO> r = corpo(estoque.listCategories(page, 100));
+            PageResult<CategoryResponseDTO> r = corpo(estoque.listCategories(page, 100, null));
             for (CategoryResponseDTO c : r.content()) {
                 if (c.getName() != null && c.getName().equalsIgnoreCase(nome)) {
                     return c;

@@ -83,6 +83,15 @@ public record Product(
         sessionFlags = sessionFlags == null ? SessionModalityFlags.DEFAULT : sessionFlags;
         pricing = pricing == null ? Pricing.empty() : pricing;
         type = type == null ? ProductType.SIMPLES : type;
+        // EST-F055: item do salão não é vendido em canal nenhum nem entra em kit — os flags são
+        // forçados aqui para que nenhum caminho de escrita (cadastro, PATCH, alternância em massa,
+        // assistente) consiga publicá-lo por engano.
+        if (type == ProductType.USO_SALAO) {
+            kitComponentEligible = false;
+            visibleInPos = false;
+            visibleInMarketplace = false;
+            availableForTable = false;
+        }
         images = images == null ? List.of() : List.copyOf(images);
         attributes = attributes == null ? List.of() : List.copyOf(attributes);
         unit = unit == null ? MeasurementUnit.UN : unit;
@@ -453,9 +462,9 @@ public record Product(
     }
 
     /**
-     * Promove/rebaixa o tipo do produto, preservando o resto. Usado só por
-     * {@code EstoqueService.defineKitRecipe} (EST-F015) — não há endpoint que troque o tipo
-     * isoladamente, porque virar {@code KIT} sem uma receita não faz sentido.
+     * Promove/rebaixa o tipo do produto, preservando o resto. Usado por
+     * {@code EstoqueService.defineKitRecipe} (EST-F015) e pelo PATCH do produto, que só troca entre
+     * {@code SIMPLES} e {@code USO_SALAO} (EST-F055) — virar {@code KIT} sem receita não faz sentido.
      */
     public Product withType(ProductType newType) {
         return new Product(id, sku, name, category, active, variants, pricing, newType, lotTracked, brand, imageUrl,
@@ -750,6 +759,11 @@ public record Product(
      */
     public boolean isSellable(String sku) {
         return !this.sku.equals(sku) || variants.isEmpty() || parentSellable;
+    }
+
+    /** Item de uso interno do salão (EST-F055): tem estoque, mas não é vendido. */
+    public boolean isUsoSalao() {
+        return type == ProductType.USO_SALAO;
     }
 
     /** Indica se este produto é um kit virtual (EST-F015) — sem saldo próprio, saldo derivado. */

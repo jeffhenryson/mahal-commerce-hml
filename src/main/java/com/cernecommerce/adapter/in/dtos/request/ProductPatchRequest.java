@@ -2,6 +2,7 @@ package com.cernecommerce.adapter.in.dtos.request;
 
 import com.cernecommerce.core.domain.model.estoque.MeasurementUnit;
 import com.cernecommerce.core.domain.model.estoque.ProductStatus;
+import com.cernecommerce.core.domain.model.estoque.ProductType;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -103,6 +104,12 @@ public class ProductPatchRequest {
     /** Testador/amostra. Nulo mantém; {@code true}/{@code false} troca. */
     private Boolean sampleProduct;
 
+    /**
+     * V219 — Produto teste: pedido com ele sai de todos os números de Indicadores e do Dashboard,
+     * inclusive retroativamente. Nulo mantém. Não confundir com {@code sampleProduct} (testador).
+     */
+    private Boolean testProduct;
+
     /** Elegível a entrar como componente de kit. Nulo mantém; {@code true}/{@code false} troca. */
     private Boolean kitComponentEligible;
 
@@ -146,6 +153,15 @@ public class ProductPatchRequest {
      * quando o produto já era rascunho (editar um rascunho não conta duas vezes).
      */
     private ProductStatus status;
+
+    /**
+     * EST-F055 — reclassifica o produto entre {@code SIMPLES} e {@code USO_SALAO}. Nulo mantém.
+     * {@code KIT} entra e sai pela receita ({@code PUT/DELETE /products/{sku}/kit}): pedir
+     * {@code KIT}, ou trocar o tipo de um kit, é 422 {@code PRODUCT_TYPE_CHANGE_INVALID}. Virar
+     * {@code USO_SALAO} sendo componente de kit é 409 {@code PRODUCT_IS_KIT_COMPONENT}. Em
+     * {@code USO_SALAO}, os flags de canal e de kit ficam {@code false}.
+     */
+    private ProductType type;
 
     /**
      * Contraparte de {@code ProductRequest.touchesPricing()}, usada pelo mesmo

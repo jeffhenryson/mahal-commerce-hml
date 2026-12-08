@@ -27,6 +27,9 @@ public interface SalesAnalyticsRepository {
     List<SalesAnalytics.PaymentMethodTotal> paymentTotals(String channel, String warehouseCode, Instant from,
             Instant to);
 
+    /** As mesmas linhas de {@link #paymentTotals}, cruas, com operadora e troco do pedido. */
+    List<SalesAnalytics.PaymentLine> paymentLines(String channel, String warehouseCode, Instant from, Instant to);
+
     /** Operador (username) de cada sessão de caixa. */
     Map<Long, String> sessionOperators(Collection<Long> sessionIds);
 
@@ -41,6 +44,9 @@ public interface SalesAnalyticsRepository {
     boolean deleteGoal(YearMonth month);
 
     Optional<SalesGoal> findGoal(YearMonth month);
+
+    /** Metas de {@code from} a {@code to}, inclusive; mês sem meta não vem. */
+    List<SalesGoal> findGoals(YearMonth from, YearMonth to);
 
     SalesGoal saveGoal(SalesGoal goal);
 }

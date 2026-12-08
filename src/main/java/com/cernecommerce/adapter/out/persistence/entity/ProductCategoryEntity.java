@@ -43,4 +43,8 @@ public class ProductCategoryEntity {
     // V205 — cor no PDV, "#RRGGBB" em maiúsculo; nula = card neutro.
     @Column(name = "color", length = 7)
     private String color;
+
+    // EST-F060 — categoria de essências (V217).
+    @Column(name = "essencia", nullable = false)
+    private boolean essencia;
 }

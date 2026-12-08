@@ -40,6 +40,7 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
                     SELECT o.customerId, COALESCE(SUM(o.netAmount), 0), COUNT(o), MAX(o.createdAt)
                     FROM OrderEntity o
                     WHERE o.customerId IN :ids AND o.status IN :paid
+                    """ + VendaTeste.JPQL_O + """
                     GROUP BY o.customerId
                     """, Object[].class)
                     .setParameter("ids", ids).setParameter("paid", PAID_STATUSES).getResultList();
@@ -90,6 +91,7 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
         List<BigDecimal> sums = em.createQuery("""
                 SELECT SUM(o.netAmount) FROM OrderEntity o
                 WHERE o.customerId IS NOT NULL AND o.status IN :paid
+                """ + VendaTeste.JPQL_O + """
                 GROUP BY o.customerId
                 """, BigDecimal.class)
                 .setParameter("paid", PAID_STATUSES).getResultList();

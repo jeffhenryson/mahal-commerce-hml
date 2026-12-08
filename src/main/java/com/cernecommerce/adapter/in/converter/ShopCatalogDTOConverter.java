@@ -51,6 +51,7 @@ public class ShopCatalogDTOConverter {
         dto.setAttributes(variant.attributes().stream().map(this::toResponse).toList());
         dto.setAvailable(variant.available());
         dto.setPrice(variant.price());
+        dto.setImageUrl(variant.imageUrl());
         return dto;
     }
 

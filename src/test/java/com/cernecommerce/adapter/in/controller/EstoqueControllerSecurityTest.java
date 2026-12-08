@@ -1888,4 +1888,50 @@ public class EstoqueControllerSecurityTest {
                                 new SimpleGrantedAuthority("ESTOQUE_PRODUCT_MANAGE"))))
                 .andExpect(status().isNotFound());
     }
+
+    // ===== Catálogo UX: mesclagem (CATEGORY/BRAND_MANAGE) e disponibilidade (PRODUCT_READ) =====
+
+    @Test
+    void merge_category_with_product_manage_only_returns_403() throws Exception {
+        Long id = givenCategory();
+        mockMvc.perform(post("/estoque/categories/" + id + "/merge-into/" + givenCategory())
+                .with(user("cadastrador").authorities(
+                        new SimpleGrantedAuthority("ROLE_ADMIN"),
+                        new SimpleGrantedAuthority("ESTOQUE_PRODUCT_MANAGE"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void merge_category_with_category_manage_returns_200() throws Exception {
+        Long id = givenCategory();
+        mockMvc.perform(post("/estoque/categories/" + id + "/merge-into/" + givenCategory())
+                .with(user("gerente").authorities(
+                        new SimpleGrantedAuthority("ROLE_ADMIN"),
+                        new SimpleGrantedAuthority("ESTOQUE_CATEGORY_MANAGE"))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void merge_brand_with_category_manage_only_returns_403() throws Exception {
+        mockMvc.perform(post("/estoque/brands/1/merge-into/2")
+                .with(user("gerente").authorities(
+                        new SimpleGrantedAuthority("ROLE_ADMIN"),
+                        new SimpleGrantedAuthority("ESTOQUE_CATEGORY_MANAGE"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void availability_without_auth_returns_401() throws Exception {
+        mockMvc.perform(get("/estoque/products/availability").param("sku", "QUALQUER"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void availability_with_product_read_returns_200() throws Exception {
+        mockMvc.perform(get("/estoque/products/availability").param("sku", "LIVRE-" + System.nanoTime())
+                .with(user("vendedor").authorities(
+                        new SimpleGrantedAuthority("ROLE_ATENDENTE"),
+                        new SimpleGrantedAuthority("ESTOQUE_PRODUCT_READ"))))
+                .andExpect(status().isOk());
+    }
 }

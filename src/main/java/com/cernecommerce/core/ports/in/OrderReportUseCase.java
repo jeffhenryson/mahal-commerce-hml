@@ -40,8 +40,29 @@ public interface OrderReportUseCase {
      * {@code getSummary} aplica — pedir o histórico inteiro é o próprio caso de uso, então não há
      * o que limitar.
      */
+    default List<OrderSummary.TopProduct> getTopProducts(SalesChannel channel, OrderStatus status,
+            Long customerId, Instant from, Instant to, int limit, boolean byQuantity) {
+        return getTopProducts(channel, status, customerId, from, to, limit, byQuantity, null);
+    }
+
+    /** Igual, filtrando produtos ou sessões de narguilé ({@code kind}; {@code null} = tudo). */
     List<OrderSummary.TopProduct> getTopProducts(SalesChannel channel, OrderStatus status,
-            Long customerId, Instant from, Instant to, int limit, boolean byQuantity);
+            Long customerId, Instant from, Instant to, int limit, boolean byQuantity,
+            OrderSummary.TopProduct.Kind kind);
+
+    /**
+     * Carrossel "Mais vendidos" do Dashboard: o ranking de {@link #getTopProducts} com catálogo, estoque e
+     * tendência. {@code kind = ESSENCIA} ranqueia os sabores mais usados nas sessões. Sessão sai com o nome
+     * da faixa ("Sessão de narguilé · Premium"), nunca {@code SESS-2}. Com {@code previousFrom}/
+     * {@code previousTo}, cada item traz a posição no período anterior (nula = fora do top
+     * {@link #PREVIOUS_RANKING_DEPTH}). Empate: desempata pelo outro critério (faturamento ↔ quantidade).
+     */
+    List<com.cernecommerce.core.domain.model.pedido.TopSeller> getTopSellers(SalesChannel channel, Long customerId,
+            Instant from, Instant to, int limit, boolean byQuantity, OrderSummary.TopProduct.Kind kind,
+            Instant previousFrom, Instant previousTo);
+
+    /** Até que posição do período anterior se procura o item para a seta de tendência. */
+    int PREVIOUS_RANKING_DEPTH = 50;
 
     /**
      * Relatório de margem agregado do período (FIN-F003, {@code GET /financeiro/margem}).

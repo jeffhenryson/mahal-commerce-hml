@@ -5,13 +5,18 @@ import com.cernecommerce.core.domain.model.pedido.MarginSummary;
 import com.cernecommerce.core.domain.model.pedido.OrderStatus;
 import com.cernecommerce.core.domain.model.pedido.OrderSummary;
 import com.cernecommerce.core.domain.model.pedido.SalesChannel;
+import com.cernecommerce.core.domain.model.pedido.TopSeller;
 import com.cernecommerce.core.ports.in.OrderReportUseCase;
 import com.cernecommerce.core.ports.out.pedido.OrderReportRepository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 public class OrderReportService implements OrderReportUseCase {
 
@@ -40,7 +45,8 @@ public class OrderReportService implements OrderReportUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<OrderSummary.TopProduct> getTopProducts(SalesChannel channel, OrderStatus status,
-            Long customerId, Instant from, Instant to, int limit, boolean byQuantity) {
+            Long customerId, Instant from, Instant to, int limit, boolean byQuantity,
+            OrderSummary.TopProduct.Kind kind) {
         // from/to omitidos → histórico completo (EST-Vendas: "best seller da loja"). Diferente de
         // getSummary, sem teto de MAX_RANGE_DAYS quando algum lado é omitido — pedir o histórico
         // inteiro é o próprio pedido, não um acidente a defender; o teto só se aplica quando os
@@ -54,7 +60,7 @@ public class OrderReportService implements OrderReportUseCase {
             throw new InvalidReportPeriodException("'from' não pode ser depois de 'to'");
         }
         return orderReportRepository.findTopProducts(channel, status, customerId, effectiveFrom,
-                effectiveTo, limit, byQuantity);
+                effectiveTo, limit, byQuantity, kind);
     }
 
     @Override
@@ -66,6 +72,76 @@ public class OrderReportService implements OrderReportUseCase {
             throw new InvalidReportPeriodException("limit deve estar entre 1 e 50");
         }
         return orderReportRepository.summarizeMargin(channel, warehouseCode, from, to, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TopSeller> getTopSellers(SalesChannel channel, Long customerId, Instant from, Instant to, int limit,
+            boolean byQuantity, OrderSummary.TopProduct.Kind kind, Instant previousFrom, Instant previousTo) {
+        List<OrderSummary.TopProduct> atual = ranking(channel, customerId, from, to, limit, byQuantity, kind);
+        Map<String, Integer> posicaoAnterior = new HashMap<>();
+        if (previousFrom != null && previousTo != null) {
+            List<OrderSummary.TopProduct> anterior = ranking(channel, customerId, previousFrom, previousTo,
+                    PREVIOUS_RANKING_DEPTH, byQuantity, kind);
+            for (int i = 0; i < anterior.size(); i++) {
+                posicaoAnterior.putIfAbsent(anterior.get(i).sku(), i + 1);
+            }
+        }
+        Map<String, TopSeller.CatalogInfo> catalogo = orderReportRepository.catalogInfo(atual.stream()
+                .filter(p -> p.kind() == OrderSummary.TopProduct.Kind.PRODUTO
+                        || p.kind() == OrderSummary.TopProduct.Kind.ESSENCIA)
+                .map(OrderSummary.TopProduct::sku).toList());
+        Map<Long, String> faixas = orderReportRepository.sessionTierNames(atual.stream()
+                .map(p -> faixaId(p.sku())).filter(Objects::nonNull).toList());
+
+        List<TopSeller> out = new ArrayList<>();
+        for (OrderSummary.TopProduct p : atual) {
+            TopSeller.CatalogInfo info = catalogo.get(p.sku());
+            OrderSummary.TopProduct item = p;
+            // get(null) estoura em mapa imutável: SKU que não é de sessão nem consulta.
+            Long faixaId = faixaId(p.sku());
+            String faixa = faixaId == null ? null : faixas.get(faixaId);
+            // Item antigo congelou "SESS-2" como nome e o nome legível ficou sem faixa: a faixa vem do cadastro.
+            if (faixa != null && OrderSummary.TopProduct.NOME_SESSAO.equals(p.productName())) {
+                item = new OrderSummary.TopProduct(p.sku(), OrderSummary.TopProduct.NOME_SESSAO + " · " + faixa,
+                        p.quantitySold(), p.revenue(), p.kind());
+            }
+            TopSeller.Type tipo = switch (p.kind()) {
+                case PRODUTO -> TopSeller.Type.PRODUTO;
+                case SESSAO, ADICIONAL -> TopSeller.Type.SESSAO;
+                case ESSENCIA -> TopSeller.Type.ESSENCIA;
+            };
+            boolean comEstoque = tipo == TopSeller.Type.PRODUTO;
+            out.add(new TopSeller(item, tipo,
+                    info == null ? null : info.imageUrl(), info == null ? null : info.brand(),
+                    info == null ? null : info.categoryName(),
+                    comEstoque && info != null ? info.stock() : null,
+                    comEstoque && info != null ? info.minStock() : null,
+                    comEstoque && info != null ? info.criticalStock() : null,
+                    posicaoAnterior.get(p.sku())));
+        }
+        return out;
+    }
+
+    private List<OrderSummary.TopProduct> ranking(SalesChannel channel, Long customerId, Instant from, Instant to,
+            int limit, boolean byQuantity, OrderSummary.TopProduct.Kind kind) {
+        if (kind == OrderSummary.TopProduct.Kind.ESSENCIA) {
+            checkPeriod(from, to);
+            return orderReportRepository.findTopEssences(channel, customerId, from, to, limit, byQuantity);
+        }
+        return getTopProducts(channel, null, customerId, from, to, limit, byQuantity, kind);
+    }
+
+    /** {@code SESS-12} → 12; qualquer outro SKU → nulo. */
+    static Long faixaId(String sku) {
+        if (sku == null || !sku.startsWith(OrderSummary.TopProduct.Kind.SESSAO_PREFIX)) {
+            return null;
+        }
+        try {
+            return Long.valueOf(sku.substring(OrderSummary.TopProduct.Kind.SESSAO_PREFIX.length()));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** Package-private: as análises de vendas (SalesAnalyticsService) usam o mesmo teto. */

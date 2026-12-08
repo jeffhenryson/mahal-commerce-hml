@@ -65,6 +65,10 @@ public class ProductVariantEntity {
     @Column(name = "barcode", length = 14)
     private String barcode;
 
+    // EST-F056 — foto própria da variação (V217). Nula: o canal usa a capa do produto.
+    @Column(name = "image_url", length = 2048)
+    private String imageUrl;
+
     // PDV-F061 — marcação própria das modalidades da sessão (V191). Nulo herda do produto pai.
     @Column(name = "session_compra_essencia")
     private Boolean sessionCompraEssencia;

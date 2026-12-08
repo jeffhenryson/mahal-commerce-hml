@@ -24,6 +24,15 @@ public interface CategoryRepository {
     /** Listagem do admin, ordenada por destaque, ordem e nome. Inclui as inativas. */
     PageResult<Category> findAll(int page, int size);
 
+    /** EST-F060 — {@link #findAll} filtrado por substring no nome, sem diferenciar maiúsculas. */
+    PageResult<Category> findByNameContaining(String search, int page, int size);
+
+    /**
+     * EST-F057 — repontua para {@code targetId} o que referencia {@code sourceId} fora de
+     * {@code product}: etapas de kit montável, itens de kit pré-montado e pedidos de produto.
+     */
+    void reassignReferences(Long sourceId, Long targetId);
+
     /** Categorias ativas na ordem da vitrine: destaque primeiro, depois ordem, depois nome. */
     java.util.List<Category> findActiveOrdered();
 

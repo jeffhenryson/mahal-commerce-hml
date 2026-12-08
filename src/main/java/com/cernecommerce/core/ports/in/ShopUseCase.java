@@ -57,7 +57,13 @@ public interface ShopUseCase {
      *        preço, ou o herdado do pai. Vem resolvido pelo backend para a vitrine não precisar
      *        reimplementar a precedência — e divergir dela.
      */
-    record CatalogVariant(String sku, List<ProductAttribute> attributes, boolean available, BigDecimal price) {
+    record CatalogVariant(String sku, List<ProductAttribute> attributes, boolean available, BigDecimal price,
+            String imageUrl) {
+
+        /** Forma anterior ao EST-F056, sem foto própria (a vitrine usa a capa do produto). */
+        public CatalogVariant(String sku, List<ProductAttribute> attributes, boolean available, BigDecimal price) {
+            this(sku, attributes, available, price, null);
+        }
     }
 
     /** Detalhe público de um item do catálogo (ECM-F002), com a grade de variações ativas. */

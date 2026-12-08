@@ -16,4 +16,7 @@ public class ShopCatalogVariantResponseDTO {
      * produto pai. Já resolvido pelo backend — a vitrine não reimplementa a precedência.
      */
     private BigDecimal price;
+
+    /** EST-F056 — foto própria da variação; nula quando a vitrine deve usar a capa do produto. */
+    private String imageUrl;
 }

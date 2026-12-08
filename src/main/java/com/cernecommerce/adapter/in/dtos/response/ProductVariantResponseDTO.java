@@ -21,6 +21,9 @@ public class ProductVariantResponseDTO {
     /** Código de barras/EAN próprio da variação, quando cadastrado. */
     private String barcode;
 
+    /** EST-F056 — foto própria da variação; nula quando ela usa a capa do produto. */
+    private String imageUrl;
+
     /** PDV-F061 — já resolvido: a marcação da variação ou, sem ela, a do produto. */
     private boolean sessionCompraEssencia;
 
