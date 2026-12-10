@@ -72,7 +72,9 @@ class PdvSessaoEdicaoControllerTest {
         publisher = mock(ApplicationEventPublisher.class);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new PdvSessaoController(mock(SessionMenuUseCase.class), comandaUseCase, crmUseCase,
-                        new ComandaDTOConverter(), publisher))
+                        new ComandaDTOConverter(), publisher,
+                        new com.cernecommerce.adapter.in.converter.AtencaoEnricher(
+                                mock(com.cernecommerce.core.ports.in.ClienteAtencaoUseCase.class))))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

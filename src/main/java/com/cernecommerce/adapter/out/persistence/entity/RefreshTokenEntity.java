@@ -34,6 +34,20 @@ public class RefreshTokenEntity {
     @Column(name = "revoked", nullable = false)
     private boolean revoked = false;
 
+    /** Por que foi revogado. Nulo enquanto ativo e nas linhas anteriores à V230. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "revocation_reason", length = 10)
+    private RevocationReason revocationReason;
+
+    /** Só o reuso de um token {@code ROTATED} indica roubo; {@code REVOKED} é sessão encerrada de propósito. */
+    public enum RevocationReason { ROTATED, REVOKED }
+
+    public void revoke(RevocationReason reason, Instant at) {
+        this.revoked = true;
+        this.rotatedAt = at;
+        this.revocationReason = reason;
+    }
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

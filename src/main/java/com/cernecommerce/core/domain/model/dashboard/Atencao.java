@@ -14,7 +14,7 @@ public final class Atencao {
     }
 
     public enum Tipo { ESTOQUE_BAIXO, MARCADOS_VENCIDOS, CAIXA_ABERTO, PEDIDOS_APP_PARADOS, MESAS_ABERTAS,
-        CARRINHOS, PRODUTO_TESTE, CONTAGEM_REVISAO }
+        CARRINHOS, PRODUTO_TESTE, CONTAGEM_REVISAO, ATENCAO_REVISAR }
 
     /** {@code perigo}: resolver já (estoque crítico, caixa esquecido). {@code alerta}: olhar hoje. */
     public enum Nivel { ALERTA, PERIGO }

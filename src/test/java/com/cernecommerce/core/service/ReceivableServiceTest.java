@@ -78,6 +78,7 @@ class ReceivableServiceTest {
     @Mock CashRegisterRepository cashRegisterRepository;
     @Mock CashbackUseCase cashbackUseCase;
     @Mock SystemConfigPort systemConfigPort;
+    @Mock com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
 
     ReceivableService service;
 
@@ -85,7 +86,7 @@ class ReceivableServiceTest {
     void setUp() {
         service = new ReceivableService(receivableRepository, creditLimitRepository, customerRepository,
                 customerTagRepository, orderRepository, cashRegisterRepository, cashbackUseCase, systemConfigPort,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                clienteAtencao, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private void givenCustomer(boolean vip) {
@@ -793,5 +794,28 @@ class ReceivableServiceTest {
         assertThatThrownBy(() -> service.reverseBatch(4L, "  ", "admin"))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(receivableRepository);
+    }
+
+    // ── cliente "de olho" confirmado (V231) ──────────────────────────────────────────────────
+
+    @Test
+    void validate_refusesCustomerBlockedByAtencao() {
+        givenCustomer(true);
+        when(clienteAtencao.bloqueiaFiado(CUSTOMER)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.validateOnAccount(CUSTOMER, MESA, marked("10.00", TODAY)))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.recebivel.CustomerAtencaoBlockedException.class);
+    }
+
+    @Test
+    void eligibility_reportsAtencaoBlocked() {
+        givenCustomer(true);
+        givenBalances("100.00", "0", "0");
+        when(clienteAtencao.bloqueiaFiado(CUSTOMER)).thenReturn(true);
+
+        var eligibility = service.eligibility(CUSTOMER, BALCAO, true);
+
+        assertThat(eligibility.eligible()).isFalse();
+        assertThat(eligibility.reasons()).containsExactly("CUSTOMER_ATENCAO_BLOCKED");
     }
 }

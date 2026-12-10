@@ -125,6 +125,13 @@ class ConverterBeanConfig {
         return new CustomerDTOConverter();
     }
 
+    /** V231 — resumo "de olho" nas respostas internas do CRM e do PDV. */
+    @Bean
+    com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher(
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
+        return new com.cernecommerce.adapter.in.converter.AtencaoEnricher(clienteAtencaoUseCase);
+    }
+
     @Bean
     CustomerNoteDTOConverter customerNoteDTOConverter() {
         return new CustomerNoteDTOConverter();

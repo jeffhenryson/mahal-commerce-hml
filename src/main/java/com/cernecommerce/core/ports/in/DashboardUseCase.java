@@ -16,6 +16,8 @@ public interface DashboardUseCase {
      *
      * @param gerenteDeEstoque inclui as contagens aguardando aprovação. Elas mostram a diferença, que quem conta não
      *                         pode ver: sem {@code ESTOQUE_STOCK_MANAGE}, passe {@code false}
+     * @param gerenciaAtencao  inclui os clientes "de olho" com a revisão vencida (V231), para quem tem
+     *                         {@code CRM_CUSTOMER_ATENCAO_MANAGE}
      */
-    List<Atencao.Item> atencao(boolean gerenteDeEstoque);
+    List<Atencao.Item> atencao(boolean gerenteDeEstoque, boolean gerenciaAtencao);
 }

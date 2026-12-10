@@ -85,6 +85,7 @@ class CrmServiceTest {
     @Mock WhatsappPort whatsappPort;
     @Mock WhatsappIntegrationUseCase whatsappIntegration;
     @Mock AutomationPlatformIntegrationUseCase platformIntegration;
+    @Mock com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
 
     CrmService crmService;
 
@@ -95,7 +96,7 @@ class CrmServiceTest {
         AutomationDispatchService dispatch = new AutomationDispatchService(campaignAutomationRepository,
                 campaignLogRepository, customerRepository, customerTagRepository, cashbackUseCase, orderRepository,
                 campaignWebhookPort, whatsappPort, whatsappIntegration, platformIntegration,
-                new CampaignTemplateRenderer());
+                new CampaignTemplateRenderer(), clienteAtencao);
         crmService = new CrmService(customerRepository, customerNoteRepository, stageTransitionRepository,
                 tagRepository, customerTagRepository, campaignAutomationRepository, campaignLogRepository,
                 emailPort, dispatch, whatsappIntegration);

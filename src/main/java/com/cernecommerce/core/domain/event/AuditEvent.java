@@ -119,6 +119,9 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         CUSTOMER_CREATED, CUSTOMER_UPDATED, CUSTOMER_NOTE_ADDED, CUSTOMER_STAGE_CHANGED,
         /** V206 — perfil do cliente excluído (anonimização LGPD). Payload só com customerId. */
         CUSTOMER_DELETED,
+        /** V231 — cliente "de olho". Payload com customerId e nível antes/depois, nunca a descrição. */
+        CUSTOMER_ATENCAO_MARKED, CUSTOMER_ATENCAO_UPDATED, CUSTOMER_ATENCAO_OCCURRENCE_ADDED,
+        CUSTOMER_ATENCAO_REMOVED,
         // Ecommerce (ECM-F001, Fatia 8) — distinto de CUSTOMER_CREATED: nasce de autocadastro
         // público em /shop/register, não de um operador com CRM_CUSTOMER_MANAGE.
         CUSTOMER_MARKETPLACE_REGISTERED,

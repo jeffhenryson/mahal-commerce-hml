@@ -69,7 +69,9 @@ public class PdvControllerTest {
         publisher = mock(ApplicationEventPublisher.class);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new PdvController(pdvUseCase, new OrderDTOConverter(),
-                        new CashRegisterDTOConverter(), publisher, receiptEmailUseCase))
+                        new CashRegisterDTOConverter(), publisher, receiptEmailUseCase,
+                        new com.cernecommerce.adapter.in.converter.AtencaoEnricher(
+                                mock(com.cernecommerce.core.ports.in.ClienteAtencaoUseCase.class))))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

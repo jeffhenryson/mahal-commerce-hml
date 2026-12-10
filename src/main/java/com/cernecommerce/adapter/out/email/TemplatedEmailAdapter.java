@@ -15,6 +15,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.scheduling.annotation.Async;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -37,8 +38,26 @@ abstract class TemplatedEmailAdapter implements EmailPort {
     private static final String TALK_TO_STORE = "Falar com a loja no WhatsApp";
 
     private record SecurityAlert(String subject, String preheader, String title, String message, String calloutLabel,
-            String calloutText, String accent, String actionUrl, String actionLabel) {
+            String calloutText, String accent, String actionUrl, String actionLabel, List<AppLink> apps) {
+
+        SecurityAlert(String subject, String preheader, String title, String message, String calloutLabel,
+                String calloutText, String accent, String actionUrl, String actionLabel) {
+            this(subject, preheader, title, message, calloutLabel, calloutText, accent, actionUrl, actionLabel,
+                    List.of());
+        }
     }
+
+    /** Um app para baixar, com o link de cada loja. */
+    public record AppLink(String name, String androidUrl, String iosUrl) {
+    }
+
+    static final List<AppLink> AUTHENTICATOR_APPS = List.of(
+            new AppLink("Google Authenticator",
+                    "https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2",
+                    "https://apps.apple.com/app/google-authenticator/id388497605"),
+            new AppLink("Microsoft Authenticator",
+                    "https://play.google.com/store/apps/details?id=com.azure.authenticator",
+                    "https://apps.apple.com/app/microsoft-authenticator/id983156458"));
 
     private final ThreadLocal<Boolean> resending = new ThreadLocal<>();
     private final long ttlMinutes;
@@ -282,9 +301,9 @@ abstract class TemplatedEmailAdapter implements EmailPort {
                 "Sua conta vai pedir o código de verificação", "Falta só um passo para proteger sua conta.",
                 "Verificação em duas etapas exigida",
                 "No próximo login, você vai ativar a verificação em duas etapas. Antes, instale no celular o "
-                        + "Google Authenticator ou o Microsoft Authenticator, pela App Store ou pela Google Play.",
+                        + "Google Authenticator ou o Microsoft Authenticator.",
                 "Precisa de ajuda?", "Fale com quem cuida dos acessos da loja.", EmailTheme.DEFAULT.warning(),
-                supportUrl(), TALK_TO_STORE), "email.security-alert.two-factor-required");
+                supportUrl(), TALK_TO_STORE, AUTHENTICATOR_APPS), "email.security-alert.two-factor-required");
     }
 
     @Async("emailTaskExecutor")
@@ -422,6 +441,7 @@ abstract class TemplatedEmailAdapter implements EmailPort {
                 "accent", alert.accent(),
                 "actionUrl", alert.actionUrl(),
                 "actionLabel", alert.actionLabel(),
+                "apps", alert.apps(),
                 "preheader", alert.preheader(),
                 "occurredAt", context == null ? null : EmailFormat.dateTime(context.occurredAt()),
                 "ip", context == null ? null : context.ip(),

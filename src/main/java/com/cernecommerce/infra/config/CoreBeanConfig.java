@@ -524,16 +524,27 @@ class CoreBeanConfig {
                 orderItemRefundRepository, cashbackEntryRepository, customerReceivableRepository);
     }
 
+    /** V231 — clientes "de olho": marcação interna, bloqueio do fiado e exclusão de campanhas. */
+    @Bean
+    com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase(
+            com.cernecommerce.core.ports.out.crm.ClienteAtencaoRepository clienteAtencaoRepository,
+            CustomerRepository customerRepository, OrderRepository orderRepository,
+            SystemConfigPort systemConfigPort) {
+        return new com.cernecommerce.core.service.ClienteAtencaoService(clienteAtencaoRepository, customerRepository,
+                orderRepository, systemConfigPort, Clock.systemUTC());
+    }
+
     /** CRM-F010 — "Marcar": venda a prazo para cliente VIP. Não depende do PdvService (sem ciclo). */
     @Bean
     ReceivableUseCase receivableUseCase(CustomerReceivableRepository customerReceivableRepository,
             CustomerCreditLimitRepository customerCreditLimitRepository, CustomerRepository customerRepository,
             CustomerTagRepository customerTagRepository, OrderRepository orderRepository,
             CashRegisterRepository cashRegisterRepository, CashbackUseCase cashbackUseCase,
-            SystemConfigPort systemConfigPort) {
+            SystemConfigPort systemConfigPort,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
         return new ReceivableService(customerReceivableRepository, customerCreditLimitRepository,
                 customerRepository, customerTagRepository, orderRepository, cashRegisterRepository,
-                cashbackUseCase, systemConfigPort, Clock.systemUTC());
+                cashbackUseCase, systemConfigPort, clienteAtencaoUseCase, Clock.systemUTC());
     }
 
     @Bean
@@ -768,9 +779,10 @@ class CoreBeanConfig {
             com.cernecommerce.core.ports.out.dashboard.DashboardRepository dashboardRepository,
             com.cernecommerce.core.ports.out.estoque.ReorderPointRepository reorderPointRepository,
             com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase,
-            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase) {
+            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
         return new com.cernecommerce.core.service.DashboardService(dashboardRepository, reorderPointRepository,
-                produtoTesteUseCase, contagemCegaUseCase, Clock.systemUTC());
+                produtoTesteUseCase, contagemCegaUseCase, clienteAtencaoUseCase, Clock.systemUTC());
     }
 
     /** Produtos em teste (PROMPT_BACKEND_PRODUTOS_EM_TESTE, V222): tempo até vender, veredito e recompra. */
@@ -914,11 +926,12 @@ class CoreBeanConfig {
             ComandaRepository comandaRepository,
             com.cernecommerce.core.ports.out.salao.SalaoAutoatendimentoRepository salaoAutoatendimentoRepository,
             CentralPedidosConfigRepository centralPedidosConfigRepository,
-            CustomerReceivableRepository customerReceivableRepository) {
+            CustomerReceivableRepository customerReceivableRepository,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
         return new com.cernecommerce.core.service.CustomerDeletionService(customerRepository, customerTagRepository,
                 customerNoteRepository, customerNoteAttachmentStoragePort, cashbackEntryRepository, cashbackUseCase,
                 comandaRepository, salaoAutoatendimentoRepository, centralPedidosConfigRepository,
-                customerReceivableRepository, Clock.systemUTC());
+                customerReceivableRepository, clienteAtencaoUseCase, Clock.systemUTC());
     }
 
     /** V183 — anexos de nota do CRM: disco local privado, servidos só pela API (podem ser documentos do cliente). */
@@ -934,10 +947,12 @@ class CoreBeanConfig {
             CustomerTagRepository customerTagRepository, CashbackUseCase cashbackUseCase,
             OrderRepository orderRepository, CampaignWebhookPort campaignWebhookPort, WhatsappPort whatsappPort,
             WhatsappIntegrationUseCase whatsappIntegrationUseCase,
-            AutomationPlatformIntegrationUseCase automationPlatformIntegrationUseCase) {
+            AutomationPlatformIntegrationUseCase automationPlatformIntegrationUseCase,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
         return new AutomationDispatchService(campaignAutomationRepository, campaignLogRepository, customerRepository,
                 customerTagRepository, cashbackUseCase, orderRepository, campaignWebhookPort, whatsappPort,
-                whatsappIntegrationUseCase, automationPlatformIntegrationUseCase, new CampaignTemplateRenderer());
+                whatsappIntegrationUseCase, automationPlatformIntegrationUseCase, new CampaignTemplateRenderer(),
+                clienteAtencaoUseCase);
     }
 
     @Bean

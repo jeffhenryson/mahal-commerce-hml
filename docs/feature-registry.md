@@ -9,6 +9,7 @@ Registro de features/correções implementadas por domínio, atualizado a cada s
 
 | Feature | Data | Descrição |
 |---|---|---|
+| usuarios-admin-2fa-e-sessoes (V230) | 2026-12-10 | Pedido do `frontend-admin` (`PROMPT_BACKEND_USUARIOS_ADMIN.md`). O 2FA exigido dava 500 em `enroll/confirm`: `TotpConfigJpaRepository.enable` era `@Modifying` sem flush/clear e a releitura na mesma transação vinha do cache com `enabled=false`. `refresh_tokens.revocation_reason` separa `ROTATED` de `REVOKED`: a aba antiga de uma sessão encerrada recebe só 401, sem derrubar o login novo nem mandar alerta de roubo. E-mail de 2FA exigido ganha os links do Google e do Microsoft Authenticator. |
 | login-em-etapas (V188) | 2026-11-05 | `LoginStepResolver` é a decisão única do pós-login: senha, 2FA e Google passam por ele. Fecha o login com Google sem 2FA e o `security.2fa.required` que trancava quem não tinha 2FA. Tokens de pendência em `pending_login_tokens`. |
 | acoes-admin-sobre-usuarios (V188) | 2026-11-05 | `UserSecurityController`: senha temporária, exigir e resetar 2FA, sessões, e-mail sem confirmação, avatar e restauração. `TARGET_PROTECTED` barra escrita em conta de dev sem `DEV_ELEVATED`. |
 | base-security | 2026-07-15 | Estrutura básica de segurança com JWT, rotação de refresh token e RBAC. |
@@ -270,6 +271,7 @@ Registro de features/correções implementadas por domínio, atualizado a cada s
 
 | Feature | Data | Descrição |
 |---|---|---|
+| clientes-de-olho (CRM-F014) | 2026-12-10 | Pedido do `frontend-admin` (`PROMPT_BACKEND_CLIENTE_ATENCAO.md`). **V231** `cliente_atencao` (uma ativa por cliente) e `cliente_ocorrencia`; `ClienteAtencaoController` em `/crm/customers/{id}/atencao` com `CRM_CUSTOMER_ATENCAO_READ`/`_MANAGE`. Resumo `atencao` em `CustomerResponseDTO`, `ComandaResponseDTO` e `OrderResponseDTO`, posto por `AtencaoEnricher` só nos controllers internos. `CONFIRMADO` bloqueia o "Marcar" (422 `CUSTOMER_ATENCAO_BLOCKED`), marcado sai das campanhas de marketing, filtro `atencao` na lista e item `ATENCAO_REVISAR` em `/dashboard/atencao` para quem gerencia. A exclusão do perfil (V206) apaga marcações e ocorrências. |
 | cashback-categorias-fora-dos-beneficios | 2026-11-10 | `Category.cashbackExcluded`: linha dessas categorias não gera cashback (nem retroativo), não entra na base do resgate (`Order.eligibleMerchandiseNet`, também no checkout da loja) nem na do desconto do chefe. `quoteRedemption` passou a `min(saldo, base)`; `resgateTetoPercent`/`resgateMinimoSaldo` ficam só por compatibilidade. Ver vendas-balcao › cashback-x-desconto-do-chefe. |
 | cashback-retroativo | 2026-11-05 | `CashbackRetroactiveService`: taxa GLOBAL sobre pedidos pagos sem ganho, um `EARNED` por item, sem carência. Prévia e crédito usam o mesmo cálculo. |
 | cadastro-cliente (F001) | 2026-07-20 | Entidade `Customer` (nome, contato, email único, cpf, origem, cadastradoEm) + criar/buscar cliente + RBAC (`CRM_CUSTOMER_READ`/`CRM_CUSTOMER_MANAGE`) + migration V48. Fundação do módulo CRM. |

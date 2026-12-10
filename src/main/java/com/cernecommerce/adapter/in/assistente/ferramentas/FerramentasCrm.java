@@ -127,7 +127,7 @@ public class FerramentasCrm implements ProvedorFerramentas {
             Long tagId = numero(in, "tagId");
             PageResult<CustomerResponseDTO> page = corpo(crm.listCustomers(texto(in, "busca", 100),
                     estagio == null ? null : List.of(estagio), null, null, tagId == null ? null : List.of(tagId),
-                    "nome", "ASC", 0, limite(in, 10, 20)));
+                    null, "nome", "ASC", 0, limite(in, 10, 20), null));
             clientes = page.content();
             total = page.totalElements();
         }

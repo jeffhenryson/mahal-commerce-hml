@@ -12,7 +12,8 @@ import java.util.List;
  * {@code limitsByChannel} vem sempre, com os dois canais.</p>
  *
  * @param reasons códigos do bloqueio: {@code CUSTOMER_NOT_ELIGIBLE}, {@code CUSTOMER_HAS_OVERDUE},
- *        {@code CREDIT_LIMIT_EXCEEDED} (sem limite disponível); vazio quando {@code eligible}
+ *        {@code CREDIT_LIMIT_EXCEEDED} (sem limite disponível), {@code CUSTOMER_ATENCAO_BLOCKED}
+ *        (cliente "de olho" confirmado, V231); vazio quando {@code eligible}
  */
 public record OnAccountEligibility(boolean eligible, List<String> reasons, BigDecimal creditLimit,
         BigDecimal openBalance, BigDecimal overdueBalance, BigDecimal available, LocalDate defaultDueDate,

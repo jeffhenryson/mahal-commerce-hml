@@ -14,6 +14,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.cernecommerce.adapter.out.persistence.entity.RefreshTokenEntity;
+import com.cernecommerce.adapter.out.persistence.entity.RefreshTokenEntity.RevocationReason;
 import com.cernecommerce.adapter.out.persistence.entity.UserEntity;
 import com.cernecommerce.core.domain.exception.auth.InvalidRefreshTokenException;
 import com.cernecommerce.core.domain.exception.auth.SessionNotFoundException;
@@ -65,8 +66,7 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
                         .stream()
                         .limit(toRevoke)
                         .forEach(old -> {
-                            old.setRevoked(true);
-                            old.setRotatedAt(now);
+                            old.revoke(RevocationReason.REVOKED, now);
                             refreshRepo.save(old);
                             log.info("audit.refresh.evicted user={} id={} (session limit={})", username, old.getId(), maxSessionsPerUser);
                         });
@@ -100,7 +100,14 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
 
         String username = found.getUser().getUsername();
 
+        // Sessão encerrada de propósito (logout, admin, limite de sessões): a aba antiga só recebe 401.
+        if (found.isRevoked() && found.getRevocationReason() == RevocationReason.REVOKED) {
+            log.info("audit.refresh.rejected user={} reason=session-ended", username);
+            throw new InvalidRefreshTokenException();
+        }
+
         // Signal theft to the service layer — it will revoke all sessions.
+        // Motivo nulo (linha anterior à V230) conta como rotacionado: na dúvida, trata como roubo.
         if (found.isRevoked()) {
             throw new RefreshTokenAlreadyUsedException(username);
         }
@@ -109,8 +116,7 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
             throw new RefreshTokenExpiredException();
         }
 
-        found.setRevoked(true);
-        found.setRotatedAt(Instant.now());
+        found.revoke(RevocationReason.ROTATED, Instant.now());
         refreshRepo.save(found);
 
         String newToken = generateOpaqueToken();
@@ -129,8 +135,10 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
     @Override
     public java.util.Optional<String> revoke(String token) {
         return refreshRepo.findByTokenHash(TokenHashUtils.sha256(token)).map(rt -> {
-            rt.setRevoked(true);
-            rt.setRotatedAt(Instant.now());
+            // Logout repetido não transforma um token rotacionado em sessão encerrada.
+            if (!rt.isRevoked()) {
+                rt.revoke(RevocationReason.REVOKED, Instant.now());
+            }
             refreshRepo.save(rt);
             String username = rt.getUser().getUsername();
             log.info("audit.refresh.revoked user={}", username);
@@ -140,7 +148,7 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
 
     @Override
     public void revokeAll(String username) {
-        int count = refreshRepo.revokeAllByUsername(username, Instant.now());
+        int count = refreshRepo.revokeAllByUsername(username, Instant.now(), RevocationReason.REVOKED);
         log.info("audit.refresh.revokedAll user={} count={}", username, count);
     }
 
@@ -164,8 +172,7 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
     public void revokeByIdForUser(Long id, String username) {
         RefreshTokenEntity rt = refreshRepo.findActiveByIdAndUsername(id, username, Instant.now())
                 .orElseThrow(SessionNotFoundException::new);
-        rt.setRevoked(true);
-        rt.setRotatedAt(Instant.now());
+        rt.revoke(RevocationReason.REVOKED, Instant.now());
         refreshRepo.save(rt);
         log.info("audit.refresh.revokedSingle user={} id={}", username, id);
     }

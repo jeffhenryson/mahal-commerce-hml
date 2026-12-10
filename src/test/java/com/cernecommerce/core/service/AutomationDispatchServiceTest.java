@@ -67,6 +67,7 @@ class AutomationDispatchServiceTest {
     @Mock WhatsappPort whatsappPort;
     @Mock WhatsappIntegrationUseCase whatsappIntegration;
     @Mock AutomationPlatformIntegrationUseCase platformIntegration;
+    @Mock com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
 
     AutomationDispatchService service;
 
@@ -77,7 +78,7 @@ class AutomationDispatchServiceTest {
     void setUp() {
         service = new AutomationDispatchService(automationRepository, logRepository, customerRepository,
                 customerTagRepository, cashbackUseCase, orderRepository, webhookPort, whatsappPort,
-                whatsappIntegration, platformIntegration, new CampaignTemplateRenderer());
+                whatsappIntegration, platformIntegration, new CampaignTemplateRenderer(), clienteAtencao);
         when(customerRepository.findById(10L)).thenReturn(Optional.of(MARIA));
         when(cashbackUseCase.getCustomerBalance(any())).thenReturn(new CashbackBalance(new BigDecimal("48.50"),
                 BigDecimal.ZERO, BigDecimal.ZERO));
@@ -312,5 +313,48 @@ class AutomationDispatchServiceTest {
         String key = AutomationDispatchService.eventKey(
                 AutomationOccurrence.event(AutomationEvent.ESTOQUE_BAIXO, null, null, "X".repeat(300), null), null);
         assertThat(key).hasSize(160);
+    }
+
+    // ── cliente "de olho" (V231) ──────────────────────────────────────────────
+
+    @Test
+    void clienteDeOlho_naoRecebeAutomacaoDeMarketing() {
+        when(clienteAtencao.foraDeCampanhas()).thenReturn(java.util.Set.of(10L));
+        CampaignAutomation automation = evento(1L, AutomationEvent.CASHBACK_EXPIRANDO, null,
+                webhook("https://n8n.x.com/hook"), List.of());
+        when(automationRepository.findActiveByEvent(AutomationEvent.CASHBACK_EXPIRANDO))
+                .thenReturn(List.of(automation));
+
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.CASHBACK_EXPIRANDO, 10L, null, "CB:10", null));
+
+        verifyNoInteractions(webhookPort, logRepository);
+    }
+
+    @Test
+    void clienteDeOlho_continuaRecebendoMensagemTransacional() {
+        when(clienteAtencao.foraDeCampanhas()).thenReturn(java.util.Set.of(10L));
+        CampaignAutomation automation = evento(1L, AutomationEvent.MARCADO_VENCIDO, null,
+                webhook("https://n8n.x.com/hook"), List.of());
+        when(automationRepository.findActiveByEvent(AutomationEvent.MARCADO_VENCIDO)).thenReturn(List.of(automation));
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.MARCADO_VENCIDO, 10L, null, "MV:10", null));
+
+        verify(webhookPort).send(anyString(), any(), any());
+    }
+
+    @Test
+    void clienteDeOlho_ficaForaDoDisparoManual() {
+        Customer joao = Customer.of(11L, "João", "(85) 99999-0000", null, null, null, Instant.now(),
+                CustomerStage.CLIENTE_ATIVO);
+        when(clienteAtencao.foraDeCampanhas()).thenReturn(java.util.Set.of(10L));
+        when(customerRepository.findByEstagio(CustomerStage.CLIENTE_ATIVO)).thenReturn(List.of(MARIA, joao));
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+        CampaignAutomation automation = new CampaignAutomation(1L, "Promo", CampaignTrigger.MANUAL, null,
+                CustomerStage.CLIENTE_ATIVO, CampaignChannel.WHATSAPP, "Oi", true, Instant.now(),
+                webhook("https://n8n.x.com/hook"), List.of());
+
+        assertThat(service.dispatchManual(automation)).hasSize(1).allSatisfy(
+                entry -> assertThat(entry.customerId()).isEqualTo(11L));
     }
 }

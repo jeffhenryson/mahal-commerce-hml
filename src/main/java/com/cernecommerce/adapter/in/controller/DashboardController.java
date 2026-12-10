@@ -44,7 +44,8 @@ public class DashboardController {
     @Operation(summary = "O que precisa de atenção agora",
             description = "Estoque abaixo do mínimo, marcados vencidos (com total), caixa aberto há mais de 16h e "
                     + "pedidos do app parados há mais de 10 min. Contagem de estoque "
-                    + "aguardando aprovação só aparece com `ESTOQUE_STOCK_MANAGE`. Cada item traz `link` e `acao`. Lista vazia = tudo em "
+                    + "aguardando aprovação só aparece com `ESTOQUE_STOCK_MANAGE`; cliente \"de olho\" para revisar, só "
+                    + "com `CRM_CUSTOMER_ATENCAO_MANAGE`. Cada item traz `link` e `acao`. Lista vazia = tudo em "
                     + "ordem. Mais grave primeiro.")
     @ApiResponse(responseCode = "200", description = "OK")
     @GetMapping("/atencao")
@@ -53,6 +54,7 @@ public class DashboardController {
         // Quem só vende ou conta não pode ver a diferença da contagem (PROMPT_BACKEND_CAIXAS_CONTAGEM §0).
         boolean gerenteDeEstoque = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> "ESTOQUE_STOCK_MANAGE".equals(a.getAuthority()));
-        return useCase.atencao(gerenteDeEstoque).stream().map(AtencaoItemResponseDTO::from).toList();
+        return useCase.atencao(gerenteDeEstoque, ClienteAtencaoController.gerencia(authentication)).stream()
+                .map(AtencaoItemResponseDTO::from).toList();
     }
 }

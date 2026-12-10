@@ -20,6 +20,12 @@ public class ComandaResponseDTO {
 
     @Schema(description = "Nome do cliente vinculado, resolvido no CRM. Nulo em mesa sem vínculo.")
     private String customerName;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "V231 — cliente \"de olho\": só nas respostas internas, e ausente sem marcação ativa.",
+            nullable = true)
+    private com.cernecommerce.core.domain.model.crm.AtencaoResumo atencao;
+
     private String status;
     private List<ComandaItemResponseDTO> items;
 

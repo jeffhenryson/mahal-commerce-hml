@@ -91,6 +91,7 @@ public class CrmController {
     private final CashbackDTOConverter cashbackConverter;
     private final ApplicationEventPublisher publisher;
     private final com.cernecommerce.core.ports.in.CustomerDeletionUseCase customerDeletionUseCase;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public CrmController(CrmUseCase crmUseCase, CashbackUseCase cashbackUseCase, ReceivableUseCase receivableUseCase,
             CustomerDTOConverter converter,
@@ -98,7 +99,9 @@ public class CrmController {
             TagDTOConverter tagConverter, CustomerCsvConverter csvConverter,
             CampaignDTOConverter campaignConverter, ChannelStatusDTOConverter channelStatusConverter,
             CashbackDTOConverter cashbackConverter, ApplicationEventPublisher publisher,
-            com.cernecommerce.core.ports.in.CustomerDeletionUseCase customerDeletionUseCase) {
+            com.cernecommerce.core.ports.in.CustomerDeletionUseCase customerDeletionUseCase,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.customerDeletionUseCase = customerDeletionUseCase;
         this.crmUseCase = crmUseCase;
         this.cashbackUseCase = cashbackUseCase;
@@ -153,7 +156,7 @@ public class CrmController {
                 extras(request));
         publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED,
                 authentication.getName(), Map.of("customerId", String.valueOf(id))));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Exclui o perfil do cliente (anonimização LGPD, V206)",
@@ -203,7 +206,7 @@ public class CrmController {
                 request.getEmail(), request.getCpf(), request.getOrigem(), request.getDataNascimento());
         Customer customer = resolution.customer();
         if (!resolution.created()) {
-            return ResponseEntity.ok(converter.toResponse(customer));
+            return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(customer)));
         }
         publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_CREATED,
                 authentication.getName(), Map.of("customerId", String.valueOf(customer.id()))));
@@ -229,7 +232,7 @@ public class CrmController {
             @RequestParam(required = false) String email,
             @RequestParam(required = false) String contato) {
         Customer customer = crmUseCase.lookupCustomer(cpf, email, contato);
-        return ResponseEntity.ok(converter.toResponse(customer));
+        return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(customer)));
     }
 
     @Operation(summary = "Clientes que já usam este telefone, email ou CPF (CRM-C007)",
@@ -250,9 +253,9 @@ public class CrmController {
             @RequestParam(required = false) String phone,
             @RequestParam(required = false) String email,
             @RequestParam(required = false) String cpf) {
-        return ResponseEntity.ok(crmUseCase.lookupCustomers(phone, email, cpf).stream()
+        return ResponseEntity.ok(atencaoEnricher.clientes(crmUseCase.lookupCustomers(phone, email, cpf).stream()
                 .map(converter::toMatchResponse)
-                .toList());
+                .toList()));
     }
 
     @Operation(summary = "Busca um cliente por id")
@@ -265,7 +268,7 @@ public class CrmController {
     @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
     public ResponseEntity<CustomerResponseDTO> getCustomer(@PathVariable Long id) {
         // Pendência 8 — LTV, pedidos, ticket médio, última compra, cashback e tags reais.
-        CustomerResponseDTO dto = converter.toResponse(crmUseCase.getCustomerSummary(id));
+        CustomerResponseDTO dto = atencaoEnricher.cliente(converter.toResponse(crmUseCase.getCustomerSummary(id)));
         // CRM-F010 — saldo do "Marcar" na ficha.
         ReceivableUseCase.CustomerBalance balance = receivableUseCase.balance(id);
         dto.setCreditLimit(balance.creditLimit());
@@ -279,7 +282,9 @@ public class CrmController {
                     + "(`?estagio=NOVO_LEAD&estagio=QUALIFICADO`): OU dentro do mesmo campo, E entre campos. "
                     + "`origem` compara sem caixa. `sort` = nome|email|cadastradoEm|estagio, `direction` = ASC|DESC "
                     + "(padrão cadastradoEm DESC); o id desempata. `totalElements` já filtrado. Cada linha traz ltv, "
-                    + "pedidosCount, ticketMedio, ultimaCompraEm, cashback e tags reais, montados em lote.")
+                    + "pedidosCount, ticketMedio, ultimaCompraEm, cashback e tags reais, montados em lote. `atencao` "
+                    + "(OBSERVAR|SUSPEITO|CONFIRMADO, repetível) filtra os clientes \"de olho\"; sem "
+                    + "CRM_CUSTOMER_ATENCAO_READ ou _MANAGE é ignorado.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "400", description = "sort, direction, estagio ou segmento inválidos",
@@ -294,15 +299,19 @@ public class CrmController {
             @RequestParam(required = false) List<String> segmento,
             @RequestParam(required = false) List<String> origem,
             @RequestParam(required = false) List<Long> tagId,
+            @RequestParam(required = false) List<com.cernecommerce.core.domain.model.crm.NivelAtencao> atencao,
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String direction,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        CustomerFilter filter = filter(search, estagio, segmento, origem, tagId, sort, direction);
+            @RequestParam(defaultValue = "20") int size,
+            Authentication authentication) {
+        // V231 — sem permissão de ver a atenção, o filtro é ignorado.
+        CustomerFilter filter = filter(search, estagio, segmento, origem, tagId, sort, direction)
+                .comAtencao(ClienteAtencaoController.podeVer(authentication) ? atencao : null);
         PageResult<CustomerSummary> result = crmUseCase.listCustomerSummaries(filter, Math.max(page, 0),
                 Math.min(Math.max(size, 1), 100));
         PageResult<CustomerResponseDTO> response = new PageResult<>(
-                result.content().stream().map(converter::toResponse).toList(),
+                atencaoEnricher.clientes(result.content().stream().map(converter::toResponse).toList()),
                 result.page(), result.size(), result.totalElements(), result.totalPages());
         return ResponseEntity.ok(response);
     }
@@ -326,7 +335,8 @@ public class CrmController {
         publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED, authentication.getName(),
                 Map.of("customerId", String.valueOf(id), "segmento",
                         request.getSegmento() == null ? "AUTOMATICO" : request.getSegmento())));
-        return ResponseEntity.ok(converter.toResponse(crmUseCase.getCustomerSummary(updated.id())));
+        return ResponseEntity.ok(atencaoEnricher.cliente(
+                converter.toResponse(crmUseCase.getCustomerSummary(updated.id()))));
     }
 
     @Operation(summary = "Recalcula o segmento de toda a base agora (V183)",
@@ -583,7 +593,7 @@ public class CrmController {
                 Map.of("customerId", String.valueOf(id), "estagio", request.getEstagio().name())));
         List<String> tagNomes = crmUseCase.listCustomerTags(id).stream()
                 .map(com.cernecommerce.core.domain.model.crm.Tag::nome).toList();
-        return ResponseEntity.ok(converter.toResponse(updated, tagNomes));
+        return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(updated, tagNomes)));
     }
 
     @Operation(summary = "Lista a trilha de transições de estágio de um cliente, mais recentes primeiro")

@@ -62,6 +62,7 @@ class CustomerDeletionServiceTest {
     @Mock SalaoAutoatendimentoRepository salaoRepository;
     @Mock CentralPedidosConfigRepository centralConfig;
     @Mock CustomerReceivableRepository receivableRepository;
+    @Mock com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
 
     CustomerDeletionService service;
 
@@ -69,7 +70,7 @@ class CustomerDeletionServiceTest {
     void setUp() {
         service = new CustomerDeletionService(customerRepository, customerTagRepository, customerNoteRepository,
                 storage, cashbackEntryRepository, cashbackUseCase, comandaRepository, salaoRepository, centralConfig,
-                receivableRepository, Clock.fixed(NOW, ZoneOffset.UTC));
+                receivableRepository, clienteAtencao, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @AfterEach
@@ -107,11 +108,12 @@ class CustomerDeletionServiceTest {
         assertThat(service.deleteCustomer(7L)).isTrue();
 
         InOrder order = inOrder(cashbackEntryRepository, cashbackUseCase, customerTagRepository,
-                customerNoteRepository, customerRepository);
+                customerNoteRepository, clienteAtencao, customerRepository);
         order.verify(cashbackEntryRepository).lockCustomer(7L);
         order.verify(cashbackUseCase).forfeitAll(7L, CashbackEntry.REASON_CUSTOMER_DELETED);
         order.verify(customerTagRepository).removeAllByCustomerId(7L);
         order.verify(customerNoteRepository).deleteAllByCustomerId(7L);
+        order.verify(clienteAtencao).apagarDoCliente(7L);
         order.verify(customerRepository).anonymize(7L, "Cliente excluído", NOW);
     }
 

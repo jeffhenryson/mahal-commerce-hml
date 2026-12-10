@@ -1547,6 +1547,24 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_PAYMENT_METHOD", req);
     }
 
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.recebivel.CustomerAtencaoBlockedException.class)
+    public ResponseEntity<ApiError> handleCustomerAtencaoBlocked(
+            com.cernecommerce.core.domain.exception.recebivel.CustomerAtencaoBlockedException ex, HttpServletRequest req) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), "CUSTOMER_ATENCAO_BLOCKED", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.InvalidAtencaoException.class)
+    public ResponseEntity<ApiError> handleInvalidAtencao(
+            com.cernecommerce.core.domain.exception.crm.InvalidAtencaoException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_ATENCAO", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.AtencaoNotActiveException.class)
+    public ResponseEntity<ApiError> handleAtencaoNotActive(
+            com.cernecommerce.core.domain.exception.crm.AtencaoNotActiveException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "ATENCAO_NOT_ACTIVE", req);
+    }
+
     @ExceptionHandler(CustomerNotEligibleForOnAccountException.class)
     public ResponseEntity<ApiError> handleCustomerNotEligible(CustomerNotEligibleForOnAccountException ex,
             HttpServletRequest req) {

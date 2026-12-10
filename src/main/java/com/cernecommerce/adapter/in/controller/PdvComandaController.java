@@ -115,9 +115,12 @@ public class PdvComandaController {
     private final OrderDTOConverter orderConverter;
     private final CrmUseCase crmUseCase;
     private final ApplicationEventPublisher publisher;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public PdvComandaController(ComandaUseCase comandaUseCase, ComandaDTOConverter comandaConverter,
-            OrderDTOConverter orderConverter, CrmUseCase crmUseCase, ApplicationEventPublisher publisher) {
+            OrderDTOConverter orderConverter, CrmUseCase crmUseCase, ApplicationEventPublisher publisher,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.comandaUseCase = comandaUseCase;
         this.comandaConverter = comandaConverter;
         this.orderConverter = orderConverter;
@@ -126,8 +129,8 @@ public class PdvComandaController {
     }
 
     /**
-     * Resolve {@code customerName} no CRM para as comandas já convertidas — em lote, para a lista
-     * de mesas abertas não pagar uma consulta por mesa. Mesmo padrão de
+     * Resolve {@code customerName} e o resumo "de olho" (V231) no CRM para as comandas
+     * já convertidas — em lote, para a lista de mesas abertas não pagar uma consulta por mesa. Mesmo padrão de
      * {@code OrdersController.enrichCustomerNames}.
      */
     private List<ComandaResponseDTO> enrichCustomerNames(List<ComandaResponseDTO> comandas) {
@@ -141,7 +144,7 @@ public class PdvComandaController {
         }
         Map<Long, String> names = crmUseCase.findCustomerNames(customerIds);
         comandas.forEach(dto -> dto.setCustomerName(names.get(dto.getCustomerId())));
-        return comandas;
+        return atencaoEnricher.comandas(comandas);
     }
 
     /** Ver {@link #COURTESY_AUTHORITY}. {@code TROCA} é cortesia mesmo sem o cliente marcar. */

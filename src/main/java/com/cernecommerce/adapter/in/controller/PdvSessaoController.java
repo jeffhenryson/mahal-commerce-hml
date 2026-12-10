@@ -84,9 +84,12 @@ public class PdvSessaoController {
     private final CrmUseCase crmUseCase;
     private final ComandaDTOConverter comandaConverter;
     private final ApplicationEventPublisher publisher;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public PdvSessaoController(SessionMenuUseCase sessionMenuUseCase, ComandaUseCase comandaUseCase,
-            CrmUseCase crmUseCase, ComandaDTOConverter comandaConverter, ApplicationEventPublisher publisher) {
+            CrmUseCase crmUseCase, ComandaDTOConverter comandaConverter, ApplicationEventPublisher publisher,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.sessionMenuUseCase = sessionMenuUseCase;
         this.comandaUseCase = comandaUseCase;
         this.crmUseCase = crmUseCase;
@@ -629,7 +632,7 @@ public class PdvSessaoController {
         if (dto.getCustomerId() != null) {
             dto.setCustomerName(crmUseCase.findCustomerNames(List.of(dto.getCustomerId())).get(dto.getCustomerId()));
         }
-        return dto;
+        return atencaoEnricher.comanda(dto);
     }
 
     /**

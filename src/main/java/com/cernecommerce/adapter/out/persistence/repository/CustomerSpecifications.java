@@ -1,5 +1,6 @@
 package com.cernecommerce.adapter.out.persistence.repository;
 
+import com.cernecommerce.adapter.out.persistence.entity.ClienteAtencaoEntity;
 import com.cernecommerce.adapter.out.persistence.entity.CustomerEntity;
 import com.cernecommerce.adapter.out.persistence.entity.CustomerTagEntity;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
@@ -51,6 +52,13 @@ final class CustomerSpecifications {
                 tagged.select(ct.get("customerId"))
                         .where(cb.equal(ct.get("customerId"), root.get("id")), ct.get("tagId").in(filter.tagIds()));
                 and.add(cb.exists(tagged));
+            }
+            if (!filter.atencao().isEmpty()) {
+                Subquery<Long> marcado = query.subquery(Long.class);
+                Root<ClienteAtencaoEntity> a = marcado.from(ClienteAtencaoEntity.class);
+                marcado.select(a.get("id")).where(cb.equal(a.get("customerId"), root.get("id")),
+                        cb.isNull(a.get("removidoEm")), a.get("nivel").in(filter.atencao()));
+                and.add(cb.exists(marcado));
             }
             return cb.and(and.toArray(Predicate[]::new));
         };

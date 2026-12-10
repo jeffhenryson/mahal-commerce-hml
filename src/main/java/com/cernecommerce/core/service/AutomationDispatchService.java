@@ -25,6 +25,7 @@ import com.cernecommerce.core.ports.in.AutomationDispatchUseCase;
 import com.cernecommerce.core.ports.in.AutomationPlatformIntegrationUseCase;
 import com.cernecommerce.core.ports.in.CampaignTemplateRendererUseCase;
 import com.cernecommerce.core.ports.in.CashbackUseCase;
+import com.cernecommerce.core.ports.in.ClienteAtencaoUseCase;
 import com.cernecommerce.core.ports.in.WhatsappIntegrationUseCase;
 import com.cernecommerce.core.ports.out.crm.CampaignAutomationRepository;
 import com.cernecommerce.core.ports.out.crm.CampaignLogRepository;
@@ -47,6 +48,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Entrega das automações do CRM — monta a mensagem (template renderizado) e o payload (só os
@@ -100,13 +102,15 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
     private final WhatsappIntegrationUseCase whatsappIntegration;
     private final AutomationPlatformIntegrationUseCase platformIntegration;
     private final CampaignTemplateRendererUseCase templateRenderer;
+    private final ClienteAtencaoUseCase clienteAtencao;
 
     public AutomationDispatchService(CampaignAutomationRepository automationRepository,
             CampaignLogRepository logRepository, CustomerRepository customerRepository,
             CustomerTagRepository customerTagRepository, CashbackUseCase cashbackUseCase,
             OrderRepository orderRepository, CampaignWebhookPort webhookPort, WhatsappPort whatsappPort,
             WhatsappIntegrationUseCase whatsappIntegration, AutomationPlatformIntegrationUseCase platformIntegration,
-            CampaignTemplateRendererUseCase templateRenderer) {
+            CampaignTemplateRendererUseCase templateRenderer, ClienteAtencaoUseCase clienteAtencao) {
+        this.clienteAtencao = clienteAtencao;
         this.automationRepository = automationRepository;
         this.logRepository = logRepository;
         this.customerRepository = customerRepository;
@@ -126,7 +130,10 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
     public List<CampaignLogEntry> dispatchManual(CampaignAutomation automation) {
         boolean legacyWithoutWebhook = automation.destino() == AutomationDestination.WEBHOOK
                 && automation.webhookUrl() == null;
+        // V231 — cliente "de olho" não recebe campanha (crm.atencao.excluir-de-campanhas).
+        Set<Long> foraDeCampanhas = clienteAtencao.foraDeCampanhas();
         return customerRepository.findByEstagio(automation.segmentoAlvo()).stream()
+                .filter(customer -> !foraDeCampanhas.contains(customer.id()))
                 .map(customer -> {
                     if (legacyWithoutWebhook) {
                         // Formato legado: sem webhook não há envio, só o registro.
@@ -175,6 +182,13 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
                 : customerRepository.findById(customerId).filter(c -> !c.isAnonymized()).orElse(null);
         if (occurrence.requiresCustomer() && customer == null) {
             log.debug("automation.dispatch.skip reason=no-customer event={} key={}", occurrence.eventName(),
+                    occurrence.key());
+            return;
+        }
+        boolean marketing = occurrence.gatilho() == CampaignTrigger.ENTRADA_ESTAGIO
+                || (occurrence.evento() != null && occurrence.evento().isMarketing());
+        if (marketing && customer != null && clienteAtencao.foraDeCampanhas().contains(customer.id())) {
+            log.debug("automation.dispatch.skip reason=customer-attention event={} key={}", occurrence.eventName(),
                     occurrence.key());
             return;
         }

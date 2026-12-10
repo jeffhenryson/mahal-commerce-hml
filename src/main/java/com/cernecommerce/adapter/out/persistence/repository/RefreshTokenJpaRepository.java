@@ -24,9 +24,10 @@ public interface RefreshTokenJpaRepository extends JpaRepository<RefreshTokenEnt
     List<RefreshTokenEntity> findActiveByUsername(@Param("username") String username, @Param("now") Instant now);
 
     @Modifying
-    @Query("UPDATE RefreshTokenEntity r SET r.revoked = true, r.rotatedAt = :now " +
+    @Query("UPDATE RefreshTokenEntity r SET r.revoked = true, r.rotatedAt = :now, r.revocationReason = :reason " +
            "WHERE r.user.username = :username AND r.revoked = false")
-    int revokeAllByUsername(@Param("username") String username, @Param("now") java.time.Instant now);
+    int revokeAllByUsername(@Param("username") String username, @Param("now") java.time.Instant now,
+            @Param("reason") RefreshTokenEntity.RevocationReason reason);
 
     @Modifying
     @Query("DELETE FROM RefreshTokenEntity r WHERE r.expiresAt < :now OR r.revoked = true")

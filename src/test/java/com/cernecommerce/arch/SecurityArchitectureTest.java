@@ -129,4 +129,21 @@ class SecurityArchitectureTest {
 
         rule.check(classes);
     }
+
+    /** V231 — o cliente nunca pode saber que está "de olho": nada do que ele acessa toca nesse módulo. */
+    @Test
+    void rotas_do_cliente_nao_conhecem_a_atencao() {
+        com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses()
+                .that().haveSimpleNameStartingWith("Shop")
+                .or().haveSimpleNameStartingWith("SalaoPublico")
+                .or().haveSimpleNameStartingWith("SalaoAutoatendimento")
+                .or().haveSimpleName("OrderDTOConverter")
+                .or().haveSimpleName("PedidoAppDTOConverter")
+                .should().dependOnClassesThat().haveSimpleNameStartingWith("ClienteAtencao")
+                .orShould().dependOnClassesThat().haveSimpleName("AtencaoEnricher")
+                .orShould().dependOnClassesThat().haveSimpleName("AtencaoResumo")
+                .check(new com.tngtech.archunit.core.importer.ClassFileImporter()
+                        .withImportOption(com.tngtech.archunit.core.importer.ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.cernecommerce"));
+    }
 }

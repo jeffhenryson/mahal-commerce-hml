@@ -74,4 +74,9 @@ public class CustomerResponseDTO {
 
     @Schema(description = "CRM-F010 — parte do saldo em aberto já vencida. Só no GET por id.")
     private BigDecimal overdueBalance;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "V231 — cliente \"de olho\": só nas respostas internas, e ausente sem marcação ativa.",
+            nullable = true)
+    private com.cernecommerce.core.domain.model.crm.AtencaoResumo atencao;
 }

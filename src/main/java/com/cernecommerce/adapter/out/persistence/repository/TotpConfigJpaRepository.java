@@ -15,7 +15,11 @@ public interface TotpConfigJpaRepository extends JpaRepository<TotpConfigEntity,
     @Query("select t.username from TotpConfigEntity t where t.enabled = true and t.username in :usernames")
     java.util.Set<String> findEnabledUsernames(@Param("usernames") java.util.Collection<String> usernames);
 
-    @Modifying
+    /**
+     * Limpa o contexto: quem confirma o 2FA lê a configuração de novo na mesma transação (o login exigido),
+     * e sem isso receberia a entidade antiga, ainda com {@code enabled = false}.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update TotpConfigEntity t set t.enabled = true, t.confirmedAt = :confirmedAt where t.username = :username")
     void enable(@Param("username") String username, @Param("confirmedAt") Instant confirmedAt);
 

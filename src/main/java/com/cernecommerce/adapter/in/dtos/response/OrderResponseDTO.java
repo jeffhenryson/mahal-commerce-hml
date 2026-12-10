@@ -30,6 +30,12 @@ public class OrderResponseDTO {
     @Schema(description = "Nulo em venda anônima de balcão.")
     private Long customerId;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "V231 — cliente \"de olho\": só nos pedidos do app vistos pelo admin; "
+            + "nunca na resposta do app do cliente.",
+            nullable = true)
+    private com.cernecommerce.core.domain.model.crm.AtencaoResumo atencao;
+
     @Schema(description = "Nulo em pedido de marketplace.")
     private Long sessionId;
 

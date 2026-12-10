@@ -60,6 +60,7 @@ class CustomerListingPostgresIT {
     @Autowired CustomerInsightsRepository insights;
     @Autowired TagRepository tagRepository;
     @Autowired CustomerTagRepository customerTagRepository;
+    @Autowired com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
     @Autowired JdbcTemplate jdbc;
 
     private Customer novo(String nome, String cidade, String origem) {
@@ -135,5 +136,38 @@ class CustomerListingPostgresIT {
         assertThat(manual.segmento()).isEqualTo("VIP");
         assertThat(manual.segmentoManual()).isTrue();
         assertThat(manual.cidade()).isEqualTo("Fortaleza");
+    }
+
+    /** V231 — o schema do Flyway, o filtro por nível e o índice que só deixa uma marcação ativa. */
+    @Test
+    void clienteDeOlho_filtroResumoEUmaAtivaPorCliente() {
+        String sufixo = UUID.randomUUID().toString().substring(0, 6);
+        Customer ana = novo("Ana Atencao " + sufixo, null, "Balcão");
+        Customer leo = novo("Leo Atencao " + sufixo, null, "Balcão");
+        clienteAtencao.registrarOcorrencia(ana.id(),
+                new com.cernecommerce.core.ports.in.ClienteAtencaoUseCase.NovaOcorrencia(
+                        java.time.LocalDateTime.of(2026, 12, 1, 21, 10), "Saiu da loja sem pagar a conta da mesa",
+                        null, new BigDecimal("59.80"), null,
+                        com.cernecommerce.core.domain.model.crm.NivelAtencao.CONFIRMADO), "gerente");
+
+        CustomerFilter confirmados = CustomerFilter.searchOnly("atencao " + sufixo)
+                .comAtencao(List.of(com.cernecommerce.core.domain.model.crm.NivelAtencao.CONFIRMADO));
+        assertThat(customerRepository.findAll(confirmados, 0, 20).content()).extracting(Customer::id)
+                .containsExactly(ana.id());
+
+        assertThat(clienteAtencao.resumos(List.of(ana.id(), leo.id()))).containsOnlyKeys(ana.id());
+        assertThat(clienteAtencao.resumos(List.of(ana.id())).get(ana.id()).ultimaOcorrenciaEm())
+                .isEqualTo(java.time.LocalDateTime.of(2026, 12, 1, 21, 10));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO cliente_atencao (customer_id, nivel, motivo, descricao, marcado_por)
+                VALUES (?, 'OBSERVAR', 'OUTRO', 'segunda marcação ativa', 'teste')
+                """, ana.id())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        clienteAtencao.remover(ana.id(), "Era engano", "gerente");
+        assertThat(customerRepository.findAll(confirmados, 0, 20).content()).isEmpty();
+        assertThat(clienteAtencao.detalhe(ana.id()).ocorrencias()).hasSize(1);
+        clienteAtencao.apagarDoCliente(ana.id());
+        assertThat(clienteAtencao.detalhe(ana.id()).remocoes()).isEmpty();
     }
 }

@@ -35,6 +35,7 @@ class DashboardServiceTest {
     @Mock ReorderPointRepository reorderPointRepository;
 
     @Mock ContagemCegaUseCase contagens;
+    @Mock com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencao;
 
     DashboardService service;
 
@@ -52,7 +53,7 @@ class DashboardServiceTest {
         when(repository.mesasAbertasAntesDe(any())).thenReturn(new Atencao.MesasAbertas(0, null, null));
         when(repository.carrinhosComItensDesde(any())).thenReturn(new Atencao.Carrinhos(0, null));
 
-        assertThat(service.atencao(false)).isEmpty();
+        assertThat(service.atencao(false, false)).isEmpty();
     }
 
     @Test
@@ -70,7 +71,7 @@ class DashboardServiceTest {
         when(repository.carrinhosComItensDesde(AGORA.minusSeconds(24 * 3600)))
                 .thenReturn(new Atencao.Carrinhos(1, AGORA.minusSeconds(40 * 60)));
 
-        List<Atencao.Item> itens = service.atencao(false);
+        List<Atencao.Item> itens = service.atencao(false, false);
 
         assertThat(itens).extracting(Atencao.Item::tipo, Atencao.Item::titulo, Atencao.Item::link)
                 .containsExactly(
@@ -105,7 +106,7 @@ class DashboardServiceTest {
         when(repository.pedidosAppPendentesAntesDe(any())).thenReturn(new Atencao.PedidosParados(0, null));
         when(repository.mesasAbertasAntesDe(any())).thenReturn(new Atencao.MesasAbertas(0, null, null));
         when(repository.carrinhosComItensDesde(any())).thenReturn(new Atencao.Carrinhos(0, null));
-        return new DashboardService(repository, reorderPointRepository, null, contagens,
+        return new DashboardService(repository, reorderPointRepository, null, contagens, clienteAtencao,
                 Clock.fixed(AGORA, ZoneOffset.UTC));
     }
 
@@ -121,7 +122,7 @@ class DashboardServiceTest {
         when(contagens.aguardandoAprovacao()).thenReturn(List.of(contagem(30L, 11, 0, "0.00", 0),
                 contagem(31L, 12, 7, "-184.30", 1)));
 
-        List<Atencao.Item> itens = comContagens.atencao(true);
+        List<Atencao.Item> itens = comContagens.atencao(true, false);
 
         assertThat(itens).extracting(Atencao.Item::nivel, Atencao.Item::titulo, Atencao.Item::detalhe,
                         Atencao.Item::link)
@@ -135,7 +136,22 @@ class DashboardServiceTest {
 
     @Test
     void contagemAguardando_quemNaoGerenciaEstoqueNaoVe() {
-        assertThat(comContagens().atencao(false)).isEmpty();
+        assertThat(comContagens().atencao(false, false)).isEmpty();
         verifyNoInteractions(contagens);
+    }
+
+    @Test
+    void clientesDeOlhoParaRevisar_soParaQuemGerencia() {
+        DashboardService dashboard = comContagens();
+
+        assertThat(dashboard.atencao(false, false)).isEmpty();
+        verifyNoInteractions(clienteAtencao);
+
+        when(clienteAtencao.paraRevisar()).thenReturn(2L);
+        assertThat(dashboard.atencao(false, true)).singleElement().satisfies(item -> {
+            assertThat(item.tipo()).isEqualTo(Atencao.Tipo.ATENCAO_REVISAR);
+            assertThat(item.titulo()).isEqualTo("2 clientes de olho para revisar");
+            assertThat(item.link()).isEqualTo("/app/crm/clientes");
+        });
     }
 }

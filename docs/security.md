@@ -38,9 +38,11 @@ Validação em `JwtAuthenticationFilter`:
 Cada `POST /auth/refresh`:
 1. Hash do token recebido
 2. Busca no banco pelo hash
-3. Se `revoked=true` → **token reutilizado**: revoga todas as sessões + bloqueia todos os JWTs → `401`
+3. Se `revoked=true`, depende do motivo (`revocation_reason`, V230):
+   - `ROTATED` (ou nulo, linhas anteriores à V230) → **token reutilizado**: revoga todas as sessões + bloqueia todos os JWTs → `401`
+   - `REVOKED` (logout, sessão encerrada pelo admin, senha temporária, limite de sessões) → só `401 INVALID_REFRESH_TOKEN`; as outras sessões continuam e não sai alerta
 4. Se expirado → `400`
-5. Marca antigo como `revoked=true, rotatedAt=now`
+5. Marca antigo como `revoked=true, revocation_reason=ROTATED, rotatedAt=now`
 6. Emite novo refresh token (novo hash salvo)
 7. Emite novo access JWT
 

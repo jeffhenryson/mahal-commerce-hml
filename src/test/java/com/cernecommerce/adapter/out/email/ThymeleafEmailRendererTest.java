@@ -1,5 +1,6 @@
 package com.cernecommerce.adapter.out.email;
 
+import com.cernecommerce.core.domain.model.config.EmailSample;
 import com.cernecommerce.core.domain.model.config.StoreProfile;
 import com.cernecommerce.core.domain.model.ecommerce.EmailEncerramentoPedido;
 import com.cernecommerce.core.domain.model.notification.NotificationEmail;
@@ -8,6 +9,7 @@ import com.cernecommerce.core.domain.model.notification.OrderEmailView;
 import com.cernecommerce.core.domain.model.notification.OrderStageEmail;
 import com.cernecommerce.core.domain.model.notification.PurchaseReceiptEmail;
 import com.cernecommerce.core.ports.in.StoreProfileUseCase;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -16,6 +18,7 @@ import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -288,6 +291,34 @@ class ThymeleafEmailRendererTest {
         assertThat(html).contains("<strong>Não foi você?</strong>").contains("Crie uma nova senha agora.");
         assertThat(html).contains("Recuperar minha conta").contains("http://painel/auth/forgot-password");
         assertThat(html).contains("line-height:0;background:" + EmailTheme.DEFAULT.warning());
+    }
+
+    /** A amostra do teste de integrações, do texto ao HTML: os quatro links das lojas só no 2FA exigido. */
+    @Test
+    void dois_fatores_exigido_traz_os_links_dos_autenticadores() {
+        String html = amostra(EmailSample.TWO_FACTOR_REQUIRED);
+
+        assertThat(html).contains("Google Authenticator").contains("Microsoft Authenticator");
+        assertThat(html)
+                .contains("https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2")
+                .contains("https://apps.apple.com/app/google-authenticator/id388497605")
+                .contains("https://play.google.com/store/apps/details?id=com.azure.authenticator")
+                .contains("https://apps.apple.com/app/microsoft-authenticator/id983156458");
+        assertThat(amostra(EmailSample.TOKEN_THEFT)).doesNotContain("play.google.com");
+    }
+
+    private String amostra(EmailSample sample) {
+        List<String> enviados = new ArrayList<>();
+        TemplatedEmailAdapter adapter = new TemplatedEmailAdapter(15, "s", "http://front", "http://front/troca",
+                renderer, new SimpleMeterRegistry()) {
+            @Override
+            protected void deliver(String to, String subject, String html, String type) {
+                enviados.add(html);
+            }
+        };
+        EmailSamples.send(adapter, "eu@x.com", sample);
+        assertThat(enviados).hasSize(1);
+        return enviados.get(0);
     }
 
     @Test

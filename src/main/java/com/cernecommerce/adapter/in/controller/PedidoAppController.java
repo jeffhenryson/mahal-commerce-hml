@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -55,9 +56,12 @@ public class PedidoAppController {
     private final PedidoAppUseCase pedidoAppUseCase;
     private final PedidoAppDTOConverter converter;
     private final ApplicationEventPublisher publisher;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public PedidoAppController(PedidoAppUseCase pedidoAppUseCase, PedidoAppDTOConverter converter,
-            ApplicationEventPublisher publisher) {
+            ApplicationEventPublisher publisher,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.pedidoAppUseCase = pedidoAppUseCase;
         this.converter = converter;
         this.publisher = publisher;
@@ -83,10 +87,10 @@ public class PedidoAppController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         if (coluna != null && !coluna.isBlank()) {
-            return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.listarColuna(coluna(coluna), from, page,
+            return ResponseEntity.ok(resposta(pedidoAppUseCase.listarColuna(coluna(coluna), from, page,
                     size)));
         }
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.listar(status, sessionId, page, size)));
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.listar(status, sessionId, page, size)));
     }
 
     private static com.cernecommerce.core.domain.model.ecommerce.ColunaCentral coluna(String raw) {
@@ -106,7 +110,7 @@ public class PedidoAppController {
     public ResponseEntity<PageResult<PedidoAppResponseDTO>> listarDoCaixa(@PathVariable("id") Long sessionId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.listar(null, sessionId, page, size)));
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.listar(null, sessionId, page, size)));
     }
 
     @Operation(summary = "Um pedido do app")
@@ -117,7 +121,7 @@ public class PedidoAppController {
     @GetMapping("/app-orders/{orderId}")
     @PreAuthorize("hasAnyAuthority('PDV_READ','ONLINE_ORDER_READ')")
     public ResponseEntity<PedidoAppResponseDTO> buscar(@PathVariable Long orderId) {
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.buscar(orderId)));
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.buscar(orderId)));
     }
 
     @Operation(summary = "Aceita o pedido no próprio caixa aberto",
@@ -133,7 +137,7 @@ public class PedidoAppController {
     @PreAuthorize("hasAnyAuthority('PDV_SALE_MANAGE','ONLINE_ORDER_MANAGE')")
     public ResponseEntity<PedidoAppResponseDTO> aceitar(@PathVariable Long orderId,
             @Valid @RequestBody PedidoAppAceiteRequest request, Authentication authentication) {
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.aceitar(orderId, request.getSessionId(),
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.aceitar(orderId, request.getSessionId(),
                 request.getDeliveryFee(), authentication.getName())));
     }
 
@@ -143,7 +147,7 @@ public class PedidoAppController {
     @PreAuthorize("hasAnyAuthority('PDV_SALE_MANAGE','ONLINE_ORDER_MANAGE')")
     public ResponseEntity<PedidoAppResponseDTO> assumir(@PathVariable Long orderId,
             @Valid @RequestBody PedidoAppAssumirRequest request, Authentication authentication) {
-        return ResponseEntity.ok(converter.toResponse(
+        return ResponseEntity.ok(resposta(
                 pedidoAppUseCase.assumir(orderId, request.getSessionId(), authentication.getName())));
     }
 
@@ -160,7 +164,7 @@ public class PedidoAppController {
         details.put("origin", "PEDIDO_APP_RECUSADO");
         details.put("reason", request.getMotivo());
         publisher.publishEvent(AuditEvent.of(EventType.ORDER_CANCELLED, authentication.getName(), details));
-        return ResponseEntity.ok(converter.toResponse(recusado));
+        return ResponseEntity.ok(resposta(recusado));
     }
 
     @Operation(summary = "Pedido separado",
@@ -169,7 +173,7 @@ public class PedidoAppController {
     @PostMapping("/app-orders/{orderId}/pronto")
     @PreAuthorize("hasAnyAuthority('PDV_SALE_MANAGE','ONLINE_ORDER_MANAGE')")
     public ResponseEntity<PedidoAppResponseDTO> pronto(@PathVariable Long orderId, Authentication authentication) {
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.pronto(orderId, authentication.getName())));
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.pronto(orderId, authentication.getName())));
     }
 
     @Operation(summary = "Entrega paga saiu da loja",
@@ -181,7 +185,7 @@ public class PedidoAppController {
     public ResponseEntity<PedidoAppResponseDTO> saiu(@PathVariable Long orderId,
             @Valid @RequestBody(required = false) PedidoAppSaiuRequest body, Authentication authentication) {
         String link = body == null ? null : body.getLinkViagem();
-        return ResponseEntity.ok(converter.toResponse(
+        return ResponseEntity.ok(resposta(
                 pedidoAppUseCase.saiuParaEntrega(orderId, link, authentication.getName())));
     }
 
@@ -189,6 +193,19 @@ public class PedidoAppController {
     @PostMapping("/app-orders/{orderId}/entregue")
     @PreAuthorize("hasAnyAuthority('PDV_SALE_MANAGE','ONLINE_ORDER_MANAGE')")
     public ResponseEntity<PedidoAppResponseDTO> entregue(@PathVariable Long orderId, Authentication authentication) {
-        return ResponseEntity.ok(converter.toResponse(pedidoAppUseCase.entregue(orderId, authentication.getName())));
+        return ResponseEntity.ok(resposta(pedidoAppUseCase.entregue(orderId, authentication.getName())));
+    }
+
+    /** A resposta do operador, com o resumo "de olho" do cliente no pedido (V231). */
+    private PedidoAppResponseDTO resposta(PedidoAppUseCase.PedidoApp pedidoApp) {
+        PedidoAppResponseDTO dto = converter.toResponse(pedidoApp);
+        atencaoEnricher.pedidos(List.of(dto.getPedido()));
+        return dto;
+    }
+
+    private PageResult<PedidoAppResponseDTO> resposta(PageResult<PedidoAppUseCase.PedidoApp> page) {
+        PageResult<PedidoAppResponseDTO> dtos = converter.toResponse(page);
+        atencaoEnricher.pedidos(dtos.content().stream().map(PedidoAppResponseDTO::getPedido).toList());
+        return dtos;
     }
 }

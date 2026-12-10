@@ -7,6 +7,7 @@ import com.cernecommerce.core.domain.exception.pdv.CashRegisterSessionNotOwnedEx
 import com.cernecommerce.core.domain.exception.recebivel.CreditLimitAboveCapException;
 import com.cernecommerce.core.domain.exception.recebivel.CreditLimitExceededException;
 import com.cernecommerce.core.domain.exception.recebivel.CustomerHasOverdueException;
+import com.cernecommerce.core.domain.exception.recebivel.CustomerAtencaoBlockedException;
 import com.cernecommerce.core.domain.exception.recebivel.CustomerNotEligibleForOnAccountException;
 import com.cernecommerce.core.domain.exception.recebivel.CustomerRequiredForOnAccountException;
 import com.cernecommerce.core.domain.exception.recebivel.DuplicateOnAccountPaymentException;
@@ -40,6 +41,7 @@ import com.cernecommerce.core.domain.model.recebivel.ReceivablePaymentBatchRever
 import com.cernecommerce.core.domain.model.recebivel.ReceivableStatus;
 import com.cernecommerce.core.domain.model.recebivel.SessionReceivablePayment;
 import com.cernecommerce.core.ports.in.CashbackUseCase;
+import com.cernecommerce.core.ports.in.ClienteAtencaoUseCase;
 import com.cernecommerce.core.ports.in.PdvUseCase.PaymentCommand;
 import com.cernecommerce.core.ports.in.ReceivableUseCase;
 import com.cernecommerce.core.ports.out.SystemConfigPort;
@@ -101,13 +103,15 @@ public class ReceivableService implements ReceivableUseCase {
     private final CashRegisterRepository cashRegisterRepository;
     private final CashbackUseCase cashbackUseCase;
     private final SystemConfigPort systemConfigPort;
+    private final ClienteAtencaoUseCase clienteAtencaoUseCase;
     private final Clock clock;
 
     public ReceivableService(CustomerReceivableRepository receivableRepository,
             CustomerCreditLimitRepository creditLimitRepository, CustomerRepository customerRepository,
             CustomerTagRepository customerTagRepository, OrderRepository orderRepository,
             CashRegisterRepository cashRegisterRepository, CashbackUseCase cashbackUseCase,
-            SystemConfigPort systemConfigPort, Clock clock) {
+            SystemConfigPort systemConfigPort, ClienteAtencaoUseCase clienteAtencaoUseCase, Clock clock) {
+        this.clienteAtencaoUseCase = clienteAtencaoUseCase;
         this.receivableRepository = receivableRepository;
         this.creditLimitRepository = creditLimitRepository;
         this.customerRepository = customerRepository;
@@ -141,6 +145,10 @@ public class ReceivableService implements ReceivableUseCase {
             throw new CustomerRequiredForOnAccountException();
         }
         requireCustomer(customerId);
+        // V231 — antes das outras regras: o motivo que vale para o operador é este.
+        if (clienteAtencaoUseCase.bloqueiaFiado(customerId)) {
+            throw new CustomerAtencaoBlockedException();
+        }
         if (!isVip(customerId)) {
             throw new CustomerNotEligibleForOnAccountException(customerId);
         }
@@ -191,6 +199,9 @@ public class ReceivableService implements ReceivableUseCase {
         BigDecimal available = position.available(channel);
 
         List<String> reasons = new ArrayList<>();
+        if (clienteAtencaoUseCase.bloqueiaFiado(customerId)) {
+            reasons.add("CUSTOMER_ATENCAO_BLOCKED");
+        }
         if (!isVip(customerId)) {
             reasons.add("CUSTOMER_NOT_ELIGIBLE");
         }

@@ -47,6 +47,8 @@ public class SeedConfig {
         "CRM_LEAD_CREATE",
         // V206 — excluir (anonimizar) o perfil do cliente, LGPD. Na migração, só ROLE_ADMIN.
         "CRM_CUSTOMER_DELETE",
+        // V231 — clientes "de olho": ver, e marcar/ler a descrição.
+        "CRM_CUSTOMER_ATENCAO_READ", "CRM_CUSTOMER_ATENCAO_MANAGE",
         "USER_SECURITY_MANAGE", "CASHBACK_RATE_MANAGE", "CASHBACK_READ", "CASHBACK_ADJUST", "SALES_GOAL_MANAGE",
         "COMPRAS_READ", "COMPRAS_RECEIPT_MANAGE", "COMPRAS_SUPPLIER_MANAGE", "ECOMMERCE_READ",
         "FINANCEIRO_READ", "FINANCEIRO_CASH_FLOW_MANAGE", "LOGISTICA_READ",

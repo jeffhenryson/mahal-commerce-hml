@@ -96,7 +96,8 @@ public class CrmControllerTest {
                         new CustomerNoteDTOConverter(), new StageTransitionDTOConverter(),
                         new TagDTOConverter(), new CustomerCsvConverter(), new CampaignDTOConverter(),
                         new ChannelStatusDTOConverter(), new CashbackDTOConverter(), publisher,
-                        customerDeletionUseCase))
+                        customerDeletionUseCase, new com.cernecommerce.adapter.in.converter.AtencaoEnricher(
+                                mock(com.cernecommerce.core.ports.in.ClienteAtencaoUseCase.class))))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

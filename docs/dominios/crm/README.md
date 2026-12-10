@@ -87,6 +87,10 @@ cancelar e o limite, com `RECEIVABLE_MANAGE`. A V210 dá as duas ao `ROLE_ATENDE
 todo perfil com `READ`/`MANAGE` (o `RECEIVE` também a quem tinha `PDV_SALE_MANAGE`), e **tira o
 `RECEIVABLE_READ` do atendente**: decisão do dono, ele não vê a lista de devedores nem os totais.
 
+**CRM-F014 (V231) — clientes "de olho".** `CRM_CUSTOMER_ATENCAO_READ` abre a marcação e as ocorrências sem as
+descrições; `CRM_CUSTOMER_ATENCAO_MANAGE` marca, registra, remove e lê as descrições. A V231 dá as duas a
+`ROLE_ADMIN`, `ROLE_DEV` e a um `ROLE_GERENTE`, se existir. Ver [a seção própria](#clientes-de-olho-crm-f014).
+
 **Granularidade:** `CRM_CUSTOMER_LOOKUP` resolveu o caso do balcão — quem atende ali agora pode
 achar **um** cliente por CPF/email/contato sem precisar de `CRM_CUSTOMER_READ`.
 `CRM_CUSTOMER_EXPORT` resolveu o caso do export (CRM-C002) — ler um cliente não implica mais
@@ -127,7 +131,7 @@ movimentações de estoque, extrato de cashback e auditoria continuam apontando 
 - `anonymized_at` é preenchido e `nome` vira "Cliente excluído". `contato`, `phone_normalized`,
   `email`, `cpf`, `data_nascimento`, `cidade`, `avatar_url` e `origem` ficam `NULL`. O estágio
   volta a `NOVO_LEAD` e o segmento a "Novo".
-- Saem todas as tags (a VIP inclusive), as notas e os anexos. Os arquivos dos anexos são apagados
+- Saem todas as tags (a VIP inclusive), as notas, os anexos e as marcações e ocorrências "de olho" (V231). Os arquivos dos anexos são apagados
   do storage **depois do commit**.
 - O saldo de cashback zera por lançamento, sem apagar nada do extrato: `REVERSED` para o ganho em
   carência e `EXPIRED` da sobra para o ganho liberado, com `reason = CUSTOMER_DELETED`, a coluna
@@ -182,6 +186,10 @@ O "Marcar" (CRM-F010) publica `RECEIVABLE_CREATED` (venda ou fechamento de mesa 
 `CUSTOMER_CREDIT_LIMIT_CHANGED` (antes/depois e se é individual) e, desde a V173,
 `RECEIVABLE_PAYMENT_REVERSED` (`batchId`, cliente, sessão, `sessionOpenAtReversal`, marcados revertidos
 com o status depois, valores por método, saldo depois e motivo).
+
+"De olho" (CRM-F014) publica `CUSTOMER_ATENCAO_MARKED`, `CUSTOMER_ATENCAO_UPDATED`,
+`CUSTOMER_ATENCAO_OCCURRENCE_ADDED` e `CUSTOMER_ATENCAO_REMOVED`, com `customerId` e o nível antes e depois. A
+descrição não vai para a auditoria.
 
 É a melhor cobertura de auditoria entre os domínios de negócio. Nenhuma outra leitura gera
 evento — só o export, por expor a base inteira de PII em um único download (CRM-C002).
@@ -281,6 +289,28 @@ e não lê `order_payment`). O estorno acha o cashback da quitação por heurís
 item, até 5 minutos do lote, de preferência com o mesmo valor), porque `cashback_entry` não guarda o lote; se
 o cliente já usou o cashback, o saldo dele pode ficar negativo.
 
+## Clientes "de olho" (CRM-F014)
+
+Marcação interna de quem exige atenção (furto, calote, fraude, agressão). **O cliente nunca pode saber:** nada
+disto sai em rota do app, do QR da mesa, do autoatendimento ou de link de pagamento. `SecurityArchitectureTest`
+trava a dependência dos controllers e conversores do cliente com este módulo.
+
+| Regra | Onde |
+|---|---|
+| Uma marcação ativa por cliente; marcar de novo altera a mesma | `ClienteAtencaoService.marcar`, índice `ux_cliente_atencao_ativa` |
+| Descrição com 20+ caracteres, motivo da remoção com 5+ | `ClienteAtencaoService` → 400 `INVALID_ATENCAO` |
+| Ocorrência só sobe o nível; sem marcação, cria uma em `OBSERVAR` | `ClienteAtencaoService.registrarOcorrencia` |
+| Remover encerra a marcação e mantém as ocorrências | `ClienteAtencaoService.remover` |
+| Todo operador vê nível e orientação; descrição, só com `MANAGE` | `AtencaoEnricher`, `AtencaoDetalheResponseDTO` |
+| `CONFIRMADO` não marca (balcão, mesa e app) | `ReceivableService.validateOnAccount` → 422 `CUSTOMER_ATENCAO_BLOCKED` |
+| Qualquer nível sai das campanhas; as mensagens transacionais continuam | `AutomationDispatchService`, `AutomationEvent.isMarketing` |
+| Revisão vencida aparece no painel | `DashboardService`, item `ATENCAO_REVISAR` |
+
+Configuração (`system_config`, ambas `true`): `crm.atencao.bloquear-fiado-confirmado` e
+`crm.atencao.excluir-de-campanhas`. Ao criar um endpoint interno que devolva cliente, comanda ou pedido do app,
+passe a resposta por `AtencaoEnricher`; nunca ponha o resumo num conversor, porque `OrderDTOConverter` também
+atende o app. Contrato em [`RESPOSTA_BACKEND_CLIENTE_ATENCAO.md`](../../RESPOSTA_BACKEND_CLIENTE_ATENCAO.md).
+
 ## Testes no Postman
 
 Coleção do módulo: [`crm.postman_collection.json`](crm.postman_collection.json) — importe no Postman, rode a pasta
@@ -328,6 +358,9 @@ Novas features e correções do CRM seguem as séries `CRM-F001+` e `CRM-C002+`.
 `F001–F009` está congelada (todos concluídos, ver histórico).
 
 ## Histórico de Implementações
+
+- **2026-12-10** — `clientes-de-olho` (CRM-F014, **V231**), a partir de `PROMPT_BACKEND_CLIENTE_ATENCAO.md`. Ver
+  [Clientes "de olho"](#clientes-de-olho-crm-f014). Escrito sem compilar nem rodar testes.
 
 - **2026-10-23** — `estorno-de-quitacao-de-marcado` (CRM-F010, **V173**), a partir do caixa 62 (R$ 103,00 de
   falta: lotes 4 e 5 da cliente 24 gravados em `DINHEIRO` sem o dinheiro entrar). `cashConfirmed` obrigatório

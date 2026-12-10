@@ -88,10 +88,13 @@ public class PdvController {
     private final CashRegisterDTOConverter cashRegisterConverter;
     private final ApplicationEventPublisher publisher;
     private final ReceiptEmailUseCase receiptEmailUseCase;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public PdvController(PdvUseCase pdvUseCase, OrderDTOConverter orderConverter,
             CashRegisterDTOConverter cashRegisterConverter, ApplicationEventPublisher publisher,
-            ReceiptEmailUseCase receiptEmailUseCase) {
+            ReceiptEmailUseCase receiptEmailUseCase,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.pdvUseCase = pdvUseCase;
         this.receiptEmailUseCase = receiptEmailUseCase;
         this.orderConverter = orderConverter;
@@ -490,7 +493,9 @@ public class PdvController {
     public ResponseEntity<PageResult<OrderResponseDTO>> listPendingOnlineOrders(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ResponseEntity.ok(orderConverter.toResponse(pdvUseCase.listPendingOnlineOrders(page, size)));
+        PageResult<OrderResponseDTO> pedidos = orderConverter.toResponse(pdvUseCase.listPendingOnlineOrders(page, size));
+        atencaoEnricher.pedidos(pedidos.content());
+        return ResponseEntity.ok(pedidos);
     }
 
     @Operation(summary = "Liquida no balcão um pedido feito no aplicativo",

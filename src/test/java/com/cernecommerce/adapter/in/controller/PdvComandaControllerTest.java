@@ -94,7 +94,9 @@ class PdvComandaControllerTest {
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new PdvComandaController(comandaUseCase, new ComandaDTOConverter(),
-                        new OrderDTOConverter(), crmUseCase, publisher))
+                        new OrderDTOConverter(), crmUseCase, publisher,
+                        new com.cernecommerce.adapter.in.converter.AtencaoEnricher(
+                                mock(com.cernecommerce.core.ports.in.ClienteAtencaoUseCase.class))))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

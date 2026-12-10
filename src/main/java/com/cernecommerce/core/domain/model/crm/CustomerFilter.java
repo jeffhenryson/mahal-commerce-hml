@@ -10,9 +10,10 @@ import java.util.Set;
  * @param sort {@code nome}, {@code email}, {@code cadastradoEm} ou {@code estagio}; nulo vale
  *        {@code cadastradoEm}
  * @param ascending nulo vale {@code false} (mais recente primeiro, como sempre foi)
+ * @param atencao só clientes com marcação ativa nestes níveis (V231)
  */
 public record CustomerFilter(String search, List<CustomerStage> estagios, List<String> segmentos,
-        List<String> origens, List<Long> tagIds, String sort, Boolean ascending) {
+        List<String> origens, List<Long> tagIds, String sort, Boolean ascending, List<NivelAtencao> atencao) {
 
     public static final Set<String> SORTABLE = Set.of("nome", "email", "cadastradoEm", "estagio");
     public static final String DEFAULT_SORT = "cadastradoEm";
@@ -25,6 +26,7 @@ public record CustomerFilter(String search, List<CustomerStage> estagios, List<S
         origens = origens == null ? List.of() : origens.stream().filter(s -> s != null && !s.isBlank())
                 .map(String::trim).toList();
         tagIds = tagIds == null ? List.of() : List.copyOf(tagIds);
+        atencao = atencao == null ? List.of() : List.copyOf(atencao);
         if (sort != null && !sort.isBlank() && !SORTABLE.contains(sort)) {
             throw new IllegalArgumentException("sort inválido: " + sort + " (use " + SORTABLE + ")");
         }
@@ -35,6 +37,16 @@ public record CustomerFilter(String search, List<CustomerStage> estagios, List<S
                 throw new IllegalArgumentException("segmento inválido: " + segmento);
             }
         }
+    }
+
+    /** Sem o filtro de atenção. */
+    public CustomerFilter(String search, List<CustomerStage> estagios, List<String> segmentos, List<String> origens,
+            List<Long> tagIds, String sort, Boolean ascending) {
+        this(search, estagios, segmentos, origens, tagIds, sort, ascending, null);
+    }
+
+    public CustomerFilter comAtencao(List<NivelAtencao> niveis) {
+        return new CustomerFilter(search, estagios, segmentos, origens, tagIds, sort, ascending, niveis);
     }
 
     /** Só a busca livre, na ordem padrão: o comportamento anterior à pendência 7. */

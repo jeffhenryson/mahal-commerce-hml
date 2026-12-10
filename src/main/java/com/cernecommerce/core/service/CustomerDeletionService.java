@@ -6,6 +6,7 @@ import com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException;
 import com.cernecommerce.core.domain.model.cashback.CashbackEntry;
 import com.cernecommerce.core.domain.model.crm.Customer;
 import com.cernecommerce.core.ports.in.CashbackUseCase;
+import com.cernecommerce.core.ports.in.ClienteAtencaoUseCase;
 import com.cernecommerce.core.ports.in.CustomerDeletionUseCase;
 import com.cernecommerce.core.ports.out.cashback.CashbackEntryRepository;
 import com.cernecommerce.core.ports.out.crm.CustomerNoteRepository;
@@ -32,9 +33,10 @@ import java.util.List;
  * V206 — exclusão do perfil do cliente = anonimização (LGPD). Ver {@link CustomerDeletionUseCase}.
  *
  * <p>Ordem: trava a linha do cliente (a mesma trava do resgate de cashback, que fecha a corrida com
- * uma venda em andamento), confere os bloqueios, zera o cashback por lançamento, apaga tags, notas e
- * anexos e por fim anula os dados pessoais. Os arquivos dos anexos saem do disco só depois do commit:
- * um rollback não pode deixar a nota apontando para um arquivo que já sumiu.</p>
+ * uma venda em andamento), confere os bloqueios, zera o cashback por lançamento, apaga tags, notas,
+ * anexos e a marcação "de olho" e por fim anula os dados pessoais. Os arquivos dos anexos saem do
+ * disco só depois do commit: um rollback não pode deixar a nota apontando para um arquivo que já
+ * sumiu.</p>
  *
  * <p>Automações e campanhas não têm fila por cliente (o disparo é síncrono): o que se cancela são
  * os disparos futuros, e isso fica nas consultas, que ignoram o cliente anonimizado.</p>
@@ -53,6 +55,7 @@ public class CustomerDeletionService implements CustomerDeletionUseCase {
     private final SalaoAutoatendimentoRepository salaoRepository;
     private final CentralPedidosConfigRepository centralConfig;
     private final CustomerReceivableRepository receivableRepository;
+    private final ClienteAtencaoUseCase clienteAtencaoUseCase;
     private final Clock clock;
 
     public CustomerDeletionService(CustomerRepository customerRepository, CustomerTagRepository customerTagRepository,
@@ -60,7 +63,8 @@ public class CustomerDeletionService implements CustomerDeletionUseCase {
             CashbackEntryRepository cashbackEntryRepository, CashbackUseCase cashbackUseCase,
             ComandaRepository comandaRepository, SalaoAutoatendimentoRepository salaoRepository,
             CentralPedidosConfigRepository centralConfig, CustomerReceivableRepository receivableRepository,
-            Clock clock) {
+            ClienteAtencaoUseCase clienteAtencaoUseCase, Clock clock) {
+        this.clienteAtencaoUseCase = clienteAtencaoUseCase;
         this.customerRepository = customerRepository;
         this.customerTagRepository = customerTagRepository;
         this.customerNoteRepository = customerNoteRepository;
@@ -99,6 +103,8 @@ public class CustomerDeletionService implements CustomerDeletionUseCase {
         customerTagRepository.removeAllByCustomerId(customerId);
         List<String> attachmentKeys = customerNoteRepository.findAttachmentKeysByCustomerId(customerId);
         customerNoteRepository.deleteAllByCustomerId(customerId);
+        // V231 — a descrição de uma ocorrência é dado pessoal, como a nota.
+        clienteAtencaoUseCase.apagarDoCliente(customerId);
         if (!customerRepository.anonymize(customerId, Customer.NOME_ANONIMIZADO, now)) {
             // Outra exclusão concorrente chegou antes (a trava acima torna isso raro): o resultado
             // pedido já vale, então é o mesmo caso idempotente. Ela já apagou os arquivos.

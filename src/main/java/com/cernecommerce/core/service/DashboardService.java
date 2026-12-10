@@ -41,19 +41,23 @@ public class DashboardService implements DashboardUseCase {
     private final com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase;
     /** Contagens aguardando aprovação; nulo desliga o item. */
     private final com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase;
+    /** V231 — clientes "de olho" para revisar; nulo desliga o item. */
+    private final com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase;
     private final Clock clock;
 
     public DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository) {
-        this(repository, reorderPointRepository, null, null, Clock.systemUTC());
+        this(repository, reorderPointRepository, null, null, null, Clock.systemUTC());
     }
 
     DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository, Clock clock) {
-        this(repository, reorderPointRepository, null, null, clock);
+        this(repository, reorderPointRepository, null, null, null, clock);
     }
 
     public DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository,
             com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase,
-            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase, Clock clock) {
+            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase, Clock clock) {
+        this.clienteAtencaoUseCase = clienteAtencaoUseCase;
         this.repository = repository;
         this.reorderPointRepository = reorderPointRepository;
         this.produtoTesteUseCase = produtoTesteUseCase;
@@ -74,7 +78,7 @@ public class DashboardService implements DashboardUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Atencao.Item> atencao(boolean gerenteDeEstoque) {
+    public List<Atencao.Item> atencao(boolean gerenteDeEstoque, boolean gerenciaAtencao) {
         Instant agora = Instant.now(clock);
         List<Atencao.Item> itens = new ArrayList<>();
 
@@ -163,6 +167,17 @@ public class DashboardService implements DashboardUseCase {
         // Uma por contagem enviada; a diferença aparece no detalhe, então só para quem pode ver a revisão.
         if (gerenteDeEstoque && contagemCegaUseCase != null) {
             contagemCegaUseCase.aguardandoAprovacao().forEach(c -> itens.add(contagem(c)));
+        }
+
+        // Consulta na hora, sem job: o item some assim que alguém revisa (nova data) ou remove a marcação.
+        if (gerenciaAtencao && clienteAtencaoUseCase != null) {
+            long paraRevisar = clienteAtencaoUseCase.paraRevisar();
+            if (paraRevisar > 0) {
+                itens.add(new Atencao.Item(Atencao.Tipo.ATENCAO_REVISAR, Atencao.Nivel.ALERTA, "visibility",
+                        paraRevisar == 1 ? "1 cliente de olho para revisar"
+                                : paraRevisar + " clientes de olho para revisar",
+                        null, paraRevisar, null, "/app/crm/clientes", "Revisar"));
+            }
         }
         return Atencao.ordenar(itens);
     }

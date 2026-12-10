@@ -55,10 +55,13 @@ public class PdvKitController {
     private final KitBuilderDTOConverter kitConverter;
     private final ComandaDTOConverter comandaConverter;
     private final ApplicationEventPublisher publisher;
+    private final com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher;
 
     public PdvKitController(KitBuilderUseCase kitBuilderUseCase, ComandaUseCase comandaUseCase,
             CrmUseCase crmUseCase, KitBuilderDTOConverter kitConverter, ComandaDTOConverter comandaConverter,
-            ApplicationEventPublisher publisher) {
+            ApplicationEventPublisher publisher,
+            com.cernecommerce.adapter.in.converter.AtencaoEnricher atencaoEnricher) {
+        this.atencaoEnricher = atencaoEnricher;
         this.kitBuilderUseCase = kitBuilderUseCase;
         this.comandaUseCase = comandaUseCase;
         this.crmUseCase = crmUseCase;
@@ -149,6 +152,6 @@ public class PdvKitController {
         if (dto.getCustomerId() != null) {
             dto.setCustomerName(crmUseCase.findCustomerNames(List.of(dto.getCustomerId())).get(dto.getCustomerId()));
         }
-        return dto;
+        return atencaoEnricher.comanda(dto);
     }
 }

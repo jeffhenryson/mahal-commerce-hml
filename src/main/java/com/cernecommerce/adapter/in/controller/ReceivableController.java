@@ -164,7 +164,8 @@ public class ReceivableController {
 
     @Operation(summary = "Pré-checagem do \"Marcar\" para o PDV",
             description = "reasons: CUSTOMER_NOT_ELIGIBLE (sem tag VIP), ON_ACCOUNT_NOT_ALLOWED (operador sem "
-                    + "PDV_SALE_ON_ACCOUNT), CUSTOMER_HAS_OVERDUE, CREDIT_LIMIT_EXCEEDED (nada disponível). "
+                    + "PDV_SALE_ON_ACCOUNT), CUSTOMER_HAS_OVERDUE, CREDIT_LIMIT_EXCEEDED (nada disponível), "
+                    + "CUSTOMER_ATENCAO_BLOCKED (cliente \"de olho\" confirmado; a venda dá 422 com o mesmo código). "
                     + "channel=BALCAO|MESA: creditLimit, openBalance, available e CREDIT_LIMIT_EXCEEDED são do "
                     + "canal (o PDV manda BALCAO; o fechamento de mesa, MESA); sem channel, do cliente inteiro. "
                     + "limitsByChannel vem sempre com os dois canais: creditLimit null = sem limite próprio "

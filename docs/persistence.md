@@ -52,6 +52,7 @@ Relacionamento: M2M com `PermissionEntity` via tabela `role_permissions (role_id
 | token_hash | VARCHAR(128) | UNIQUE NOT NULL (SHA-256 do token) |
 | expires_at | TIMESTAMP | NOT NULL |
 | revoked | BOOLEAN | NOT NULL, default false |
+| revocation_reason | VARCHAR(10) | nullable, `ROTATED` ou `REVOKED` (V230); só o reuso de `ROTATED`, ou nulo, conta como roubo |
 | created_at | TIMESTAMP | NOT NULL default now() |
 | rotated_at | TIMESTAMP | nullable |
 | ip_address | VARCHAR(45) | nullable — IPv4 ou IPv6 do cliente no login |
@@ -346,6 +347,13 @@ mudança, e vice-versa.
 Fundação do módulo CRM (`crm/cadastro-cliente`). Histórico de pedidos e cashback ainda não têm domínio de origem implementado no backend (endpoints correspondentes retornam placeholder vazio).
 
 ---
+
+### Clientes "de olho" — `cliente_atencao` e `cliente_ocorrencia` (V231, CRM-F014)
+
+`cliente_atencao`: nível, motivo, descrição, orientação, `revisar_em`, quem marcou e quem removeu. `removido_em`
+nulo = ativa; `ux_cliente_atencao_ativa` (índice parcial) garante uma ativa por cliente, e no H2 de dev, que não o
+tem, quem garante é o `ClienteAtencaoService`. `cliente_ocorrencia` aponta para o cliente, a marcação e,
+opcionalmente, o pedido; `ocorrido_em` é `TIMESTAMP` sem fuso, na hora da loja.
 
 ### CustomerNoteEntity — tabela `customer_notes`
 
