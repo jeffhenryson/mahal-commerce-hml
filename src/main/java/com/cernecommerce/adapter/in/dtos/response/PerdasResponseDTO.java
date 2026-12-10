@@ -15,7 +15,9 @@ public record PerdasResponseDTO(BigDecimal totalCost, BigDecimal totalSale, List
         @Schema(description = "Os 10 de maior custo") List<Product> topProducts, List<Category> byCategory,
         @Schema(description = "Quem estava no caixa no intervalo, não quem causou a perda") List<Shift> byShift,
         @Schema(description = "Quem estava no caixa no intervalo, não quem causou a perda") List<Operator> byOperator,
-        List<LostBox> lostBoxes) {
+        List<LostBox> lostBoxes,
+        @Schema(description = "Quantos produtos têm perda sem custo conhecido (nem médio, nem no cadastro). Maior que "
+                + "zero: `totalCost` está menor que o real") int productsWithoutCost) {
 
     @Schema(name = "StockLossDay")
     public record Day(LocalDate date, BigDecimal cost, BigDecimal sale) {
@@ -51,6 +53,7 @@ public record PerdasResponseDTO(BigDecimal totalCost, BigDecimal totalSale, List
                 p.byShift().stream().map(t -> new Shift(t.shift(), t.cost())).toList(),
                 p.byOperator().stream().map(o -> new Operator(o.username(), null, o.cost(), o.units())).toList(),
                 p.lostBoxes().stream().map(b -> new LostBox(b.code(), b.sku(), b.productName(), b.units(), b.lostAt(),
-                        b.countId())).toList());
+                        b.countId())).toList(),
+                p.productsWithoutCost());
     }
 }

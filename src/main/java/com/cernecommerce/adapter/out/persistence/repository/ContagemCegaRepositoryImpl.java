@@ -77,18 +77,20 @@ public class ContagemCegaRepositoryImpl implements ContagemCegaRepository {
             filtro.append(" AND p.brand_id IN (:brands)");
             p.addValue("brands", escopo.brands());
         }
+        // Custo efetivo (EST-F007), na ordem do resto do sistema: médio do depósito, da variação, do produto pai. Sem
+        // nenhum, fica nulo na foto, e não zero: é o que GET /estoque/losses conta em productsWithoutCost.
         String sql = "SELECT x.sku, x.caixas, x.category_id, x.brand_id, x.nome, pc.name AS categoria,"
-                + " pb.name AS marca, sb.quantity, sb.average_cost, x.preco"
+                + " pb.name AS marca, sb.quantity, COALESCE(sb.average_cost, x.custo) AS custo, x.preco"
                 + " FROM ("
                 // Base sem variações, ou base vendável (EST-F036); base só-estrutura fica fora.
                 + "  SELECT p.sku AS sku, p.box_controlled AS caixas, p.category_id AS category_id,"
-                + "   p.brand_id AS brand_id, p.name AS nome, p.sale_price AS preco"
+                + "   p.brand_id AS brand_id, p.name AS nome, p.sale_price AS preco, p.cost_price AS custo"
                 + "  FROM product p WHERE" + filtro
                 + "   AND (p.parent_sellable = TRUE OR NOT EXISTS"
                 + "    (SELECT 1 FROM product_variant v0 WHERE v0.product_id = p.id))"
                 + "  UNION ALL"
                 + "  SELECT v.sku, v.box_controlled, p.category_id, p.brand_id, p.name,"
-                + "   COALESCE(v.sale_price, p.sale_price)"
+                + "   COALESCE(v.sale_price, p.sale_price), COALESCE(v.cost_price, p.cost_price)"
                 + "  FROM product_variant v JOIN product p ON p.id = v.product_id"
                 + "  WHERE v.active = TRUE AND" + filtro
                 + " ) x"
@@ -98,7 +100,7 @@ public class ContagemCegaRepositoryImpl implements ContagemCegaRepository {
         return named.query(sql, p, (rs, i) -> new SkuContavel(rs.getString("sku"), rs.getBoolean("caixas"),
                 longOrNull(rs, "category_id"), longOrNull(rs, "brand_id"),
                 chave(rs.getString("categoria"), rs.getString("marca"), rs.getString("nome"), rs.getString("sku")),
-                rs.getBigDecimal("quantity"), rs.getBigDecimal("average_cost"), rs.getBigDecimal("preco")));
+                rs.getBigDecimal("quantity"), rs.getBigDecimal("custo"), rs.getBigDecimal("preco")));
     }
 
     /** categoria → marca → nome → SKU, sem acento e sem caixa; sem categoria/marca vai para o fim. */

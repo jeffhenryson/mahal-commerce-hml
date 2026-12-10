@@ -2,6 +2,7 @@ package com.cernecommerce.adapter.out.persistence.repository;
 
 import com.cernecommerce.adapter.out.persistence.entity.CashRegisterSessionEntity;
 import com.cernecommerce.adapter.out.persistence.entity.ProductEntity;
+import com.cernecommerce.adapter.out.persistence.entity.ProductVariantEntity;
 import com.cernecommerce.adapter.out.persistence.entity.WarehouseEntity;
 import com.cernecommerce.core.domain.model.estoque.MovementType;
 import com.cernecommerce.core.domain.model.estoque.WarehouseType;
@@ -66,6 +67,10 @@ class PerdasIT {
     }
 
     private String produto(String sufixo) {
+        return produto(sufixo, null).getSku();
+    }
+
+    private ProductEntity produto(String sufixo, String custo) {
         ProductEntity p = new ProductEntity();
         p.setSku("PE-" + token + "-" + sufixo);
         p.setName("Produto " + sufixo);
@@ -74,12 +79,93 @@ class PerdasIT {
         p.setStatus("ATIVO");
         p.setActive(true);
         p.setSalePrice(new BigDecimal("5.00"));
-        products.save(p);
+        p.setCostPrice(custo == null ? null : new BigDecimal(custo));
+        ProductEntity salvo = products.save(p);
         em.flush();
-        return p.getSku();
+        return salvo;
     }
 
-    /** Conta um SKU duas vezes com o mesmo valor (a segunda vale), aprova e encerra. */
+    private String variacao(ProductEntity pai, String sufixo, String custo) {
+        ProductVariantEntity v = new ProductVariantEntity();
+        v.setProduct(pai);
+        v.setSku(pai.getSku() + "-" + sufixo);
+        v.setActive(true);
+        v.setCostPrice(custo == null ? null : new BigDecimal(custo));
+        em.persist(v);
+        em.flush();
+        return v.getSku();
+    }
+
+    /** Entrada de 10 unidades; {@code custo} nulo não gera custo médio. */
+    private void entrada(String sku, String custo) {
+        estoque.adjustStock(sku, wh, MovementType.ENTRADA, BigDecimal.TEN, "carga", "gerente", null, null,
+                custo == null ? null : new BigDecimal(custo));
+        em.flush();
+    }
+
+    /** Conta 7 de 10 em cada SKU e aprova como sumiço, com o custo que a própria foto gravou. */
+    private void perderTresDeCada(String... skus) {
+        Long id = contagens.iniciar(wh, EscopoContagem.TUDO, false, "ana").id();
+        ValoresContados sete = ValoresContados.unidades(new BigDecimal("7"));
+        for (String sku : skus) {
+            contagens.contar(id, sku, sete, "ana");
+            contagens.contar(id, sku, sete, "ana");
+        }
+        contagens.enviar(id, "ana");
+        contagens.aprovar(id, java.util.Arrays.stream(skus).map(sku -> new PedidoDecisao(sku,
+                DecisaoContagem.APROVADO, MotivoDiferenca.SUMICO, null, null, null)).toList(), true, "gerente");
+        em.flush();
+    }
+
+    private BigDecimal custoDaPerda(Perdas p, String sku) {
+        return p.topProducts().stream().filter(i -> i.sku().equals(sku)).findFirst().orElseThrow().cost();
+    }
+
+    @Test
+    void semCustoMedio_usaOCustoDoCadastro_eOMedioTemPrioridade() {
+        String cadastro = produto("CAD", "5.00").getSku();
+        String medio = produto("MED", "5.00").getSku();
+        entrada(cadastro, null);
+        entrada(medio, "6.00");
+
+        perderTresDeCada(cadastro, medio);
+
+        Perdas p = perdas.perdas(null, null, wh);
+        assertThat(custoDaPerda(p, cadastro)).isEqualByComparingTo("15");
+        assertThat(custoDaPerda(p, medio)).isEqualByComparingTo("18");
+        assertThat(p.totalCost()).isEqualByComparingTo("33");
+        assertThat(p.productsWithoutCost()).isZero();
+    }
+
+    @Test
+    void variacao_usaOProprioCusto_senaoODoPai() {
+        ProductEntity pai = produto("PAI", "5.00");
+        String propria = variacao(pai, "A", "4.00");
+        String herdada = variacao(pai, "B", null);
+        em.refresh(pai);
+        entrada(propria, null);
+        entrada(herdada, null);
+
+        perderTresDeCada(propria, herdada);
+
+        Perdas p = perdas.perdas(null, null, wh);
+        assertThat(custoDaPerda(p, propria)).isEqualByComparingTo("12");
+        assertThat(custoDaPerda(p, herdada)).isEqualByComparingTo("15");
+    }
+
+    @Test
+    void semCustoNenhum_perdaZerada_eProdutoInformado() {
+        String sku = produto("SC");
+        entrada(sku, null);
+
+        perderTresDeCada(sku);
+
+        Perdas p = perdas.perdas(null, null, wh);
+        assertThat(p.totalCost()).isEqualByComparingTo("0");
+        assertThat(p.productsWithoutCost()).isEqualTo(1);
+    }
+
+    /** Conta um SKU duas vezes com o mesmo valor (a segunda vale), aprova e encerra, com custo 2 forçado na foto. */
     private Long contarEAprovar(String sku, ValoresContados valores, MotivoDiferenca motivo) {
         Long id = contagens.iniciar(wh, EscopoContagem.TUDO, false, "ana").id();
         jdbc.update("UPDATE stock_count_snapshot SET unit_cost = 2 WHERE count_id = ?", id);

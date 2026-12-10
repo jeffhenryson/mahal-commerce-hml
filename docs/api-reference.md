@@ -1990,12 +1990,17 @@ GET /estoque/losses?from=&to=&warehouseCode=
   "byShift":     [ { "shift": "NOITE", "cost": 60.00 } ],
   "byOperator":  [ { "username": "ana", "name": null, "cost": 60.00, "units": 3.000 } ],
   "lostBoxes":   [ { "code": "CX-0003", "sku": "PAPEL", "productName": "Papel · King", "units": 8,
-                     "lostAt": "2026-12-09T15:00:00Z", "countId": 7 } ]
+                     "lostAt": "2026-12-09T15:00:00Z", "countId": 7 } ],
+  "productsWithoutCost": 0
 }
 ```
 
   - Entra o item `APROVADO` com falta e motivo diferente de `ERRO_CONTAGEM`. Os valores são **positivos** e usam o custo e
-    o preço da foto (cigarro: nível a nível; sem preço, zero). Sobra não abate perda.
+    o preço da foto (cigarro: nível a nível; sem preço, zero). Sobra não abate perda. O custo da foto é o custo médio do
+    depósito; sem ele, o do cadastro: o da variação, senão o do produto pai (EST-C027).
+  - `productsWithoutCost`: quantos produtos têm perda no período sem custo conhecido (nulo ou zero na foto; no cigarro,
+    basta um nível em falta). Maior que zero, `totalCost` está **menor que o real**, e esses produtos podem não aparecer
+    em `topProducts`, que ordena por custo.
   - `from`/`to`: instantes ISO da aprovação, inclusivos e opcionais. `byPeriod`: dia do calendário da loja, sem os dias
     sem perda. `topProducts`: os 10 de maior custo; `times` é em quantas contagens faltou.
   - `byShift` (`MANHA` 6–12h, `TARDE` 12–18h, `NOITE` 18–24h, `MADRUGADA` 0–6h) e `byOperator` dividem a perda pelo tempo

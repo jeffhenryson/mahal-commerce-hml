@@ -519,6 +519,9 @@ Tudo por JDBC, menos as sessões de caixa (`cash_register_session`), lidas por J
 gravado pelo Hibernate, e lê-lo por outro caminho poderia deslocar a sessão de turno. A contagem anterior de um SKU usa
 `counted_at` ou, no balanço antigo, `closed_at`.
 
+**V229 (EST-C027):** só dados. Preenche com o custo do cadastro o `stock_count_snapshot.unit_cost` nulo das fotos antigas,
+que guardavam só o custo médio. É aproximação: o custo é o do dia da migration, não o da época da contagem.
+
 | `stock_count_snapshot` | Tipo | Constraint |
 |--------|------|-----------|
 | id | BIGSERIAL | PK |
@@ -527,7 +530,7 @@ gravado pelo Hibernate, e lê-lo por outro caminho poderia deslocar a sessão de
 | quantity | NUMERIC(14,3) | NOT NULL — saldo no `POST` |
 | closed_boxes, closed_units, open_units, loose_units | INT / NUMERIC | resumo das caixas no `POST` (SKU com caixas) |
 | packaging | TEXT | reservada para o cigarro por modelo; hoje não é preenchida (a revisão usa o esperado no momento da contagem) |
-| unit_cost, sale_price | NUMERIC(14,2) | base de valor da revisão |
+| unit_cost, sale_price | NUMERIC(14,2) | base de valor da revisão e das perdas. `unit_cost`: custo médio do depósito, senão o da variação, senão o do produto pai; nulo sem custo nenhum |
 | category_id, brand_id, sort_key | | ordem e agrupamento |
 
 **Por que JDBC e colunas só leitura:** `StockCountRepositoryImpl.save` reconstrói a entity a partir do record e faz

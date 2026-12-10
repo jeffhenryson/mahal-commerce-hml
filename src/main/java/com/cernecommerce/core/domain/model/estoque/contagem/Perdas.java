@@ -26,10 +26,12 @@ import java.util.stream.Collectors;
  * <p><b>Turno e operador</b> dizem quem estava no caixa entre a contagem anterior do SKU e esta, não quem causou a
  * perda. Cada perda é dividida pelo tempo de cada sessão nesse intervalo. Sem contagem anterior não há intervalo: a
  * perda fica nos totais e fora destes dois blocos.</p>
+ *
+ * @param productsWithoutCost quantos SKUs têm perda sem custo conhecido: {@code totalCost} está menor que o real
  */
 public record Perdas(BigDecimal totalCost, BigDecimal totalSale, List<PorDia> byPeriod, List<PorProduto> topProducts,
         List<PorCategoria> byCategory, List<PorTurno> byShift, List<PorOperador> byOperator,
-        List<CaixaPerdida> lostBoxes) {
+        List<CaixaPerdida> lostBoxes, int productsWithoutCost) {
 
     static final int TOP_PRODUTOS = 10;
     /** Sessão de caixa mais longa que isto foi esquecida aberta: só as primeiras horas contam. */
@@ -38,12 +40,14 @@ public record Perdas(BigDecimal totalCost, BigDecimal totalSale, List<PorDia> by
     /**
      * Um item aprovado com diferença para menos.
      *
+     * @param semCusto a foto não tinha custo para o que faltou: {@code cost} está menor que o real
      * @param at    quando o gerente aprovou (o dia da perda)
      * @param desde contagem anterior do SKU no depósito; nulo na primeira
      * @param ate   quando esta contagem contou o SKU
      */
     public record Perda(Long warehouseId, String sku, String productName, Long categoryId, String categoryName,
-            BigDecimal units, BigDecimal cost, BigDecimal sale, Instant at, Instant desde, Instant ate) {
+            BigDecimal units, BigDecimal cost, BigDecimal sale, boolean semCusto, Instant at, Instant desde,
+            Instant ate) {
     }
 
     /** Uma sessão do caixa; {@code fim} nulo = ainda aberta. */
@@ -87,7 +91,8 @@ public record Perdas(BigDecimal totalCost, BigDecimal totalSale, List<PorDia> by
                                 unidadesDoOperador.get(e.getKey()).setScale(3, RoundingMode.HALF_UP)))
                         .sorted(Comparator.comparing(PorOperador::cost).reversed()
                                 .thenComparing(PorOperador::username)).toList(),
-                List.copyOf(caixas));
+                List.copyOf(caixas),
+                (int) perdas.stream().filter(Perda::semCusto).map(Perda::sku).distinct().count());
     }
 
     private record Trecho(String operador, Turno turno, long segundos) {

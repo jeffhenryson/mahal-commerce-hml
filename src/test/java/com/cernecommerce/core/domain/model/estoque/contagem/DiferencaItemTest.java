@@ -100,4 +100,18 @@ class DiferencaItemTest {
         assertThat(d.emReais(item, Map.of("X", new BigDecimal("2.50"))::get)).isEqualByComparingTo("-7.50");
         assertThat(d.emReais(item, sku -> null)).isEqualByComparingTo("0");
     }
+
+    @Test
+    void faltaSemPreco_nuloOuZero_soQuandoFalta() {
+        ItemContagem item = ItemContagem.pendente("X", TipoItemContagem.UNIDADES, 1L, "k");
+        DiferencaItem falta = DiferencaItem.de(contado(TipoItemContagem.UNIDADES,
+                ValoresContados.unidades(new BigDecimal("7")), EsperadoNoMomento.unidades(BigDecimal.TEN)), null);
+        assertThat(falta.faltaSemPreco(item, sku -> null)).isTrue();
+        assertThat(falta.faltaSemPreco(item, sku -> BigDecimal.ZERO)).isTrue();
+        assertThat(falta.faltaSemPreco(item, sku -> BigDecimal.ONE)).isFalse();
+
+        DiferencaItem sobra = DiferencaItem.de(contado(TipoItemContagem.UNIDADES,
+                ValoresContados.unidades(new BigDecimal("12")), EsperadoNoMomento.unidades(BigDecimal.TEN)), null);
+        assertThat(sobra.faltaSemPreco(item, sku -> null)).isFalse();
+    }
 }

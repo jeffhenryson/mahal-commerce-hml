@@ -21,7 +21,7 @@ public interface ContagemCegaRepository {
 
     /**
      * SKUs contáveis do depósito no escopo: produtos ativos, sem kit, sem lote, sem base só-estrutura; cada variação
-     * ativa é um SKU. Com o saldo, o custo médio e o preço de agora (para a foto). Sem o filtro {@code onlyLastDiff}.
+     * ativa é um SKU. Com o saldo, o custo (médio, senão o do cadastro) e o preço de agora (para a foto). Sem o filtro {@code onlyLastDiff}.
      */
     List<SkuContavel> contaveis(Long warehouseId, EscopoContagem escopo);
 

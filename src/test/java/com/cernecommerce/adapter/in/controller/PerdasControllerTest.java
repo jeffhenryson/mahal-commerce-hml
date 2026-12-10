@@ -44,7 +44,7 @@ class PerdasControllerTest {
                 List.of(new Perdas.PorCategoria(null, "Sem categoria", BigDecimal.ONE, dez)),
                 List.of(new Perdas.PorTurno(Turno.NOITE, dez)),
                 List.of(new Perdas.PorOperador("ana", dez, BigDecimal.ONE)),
-                List.of(new Perdas.CaixaPerdida("CX-0001", "A", "Seda", 12, to, 7L))));
+                List.of(new Perdas.CaixaPerdida("CX-0001", "A", "Seda", 12, to, 7L)), 3));
 
         mockMvc.perform(get("/estoque/losses").param("to", "2026-12-10T02:59:59.999Z").param("warehouseCode", "LOJA"))
                 .andExpect(status().isOk())
@@ -54,7 +54,8 @@ class PerdasControllerTest {
                 .andExpect(jsonPath("$.byCategory[0].name").value("Sem categoria"))
                 .andExpect(jsonPath("$.byShift[0].shift").value("NOITE"))
                 .andExpect(jsonPath("$.byOperator[0].username").value("ana"))
-                .andExpect(jsonPath("$.lostBoxes[0].countId").value(7));
+                .andExpect(jsonPath("$.lostBoxes[0].countId").value(7))
+                .andExpect(jsonPath("$.productsWithoutCost").value(3));
     }
 
     @Test

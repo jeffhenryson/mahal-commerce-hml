@@ -106,6 +106,18 @@ public record DiferencaItem(BigDecimal diffUnits, int caixasFaltando, int caixas
         return total.setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * Falta algo cujo preço é desconhecido (nulo ou zero), e por isso {@link #emReais} mostra menos do que se perdeu.
+     * No cigarro basta um nível em falta sem preço.
+     */
+    public boolean faltaSemPreco(ItemContagem i, Function<String, BigDecimal> precoDoSku) {
+        if (i.kind() == TipoItemContagem.CIGARRO) {
+            return porNivel.entrySet().stream().anyMatch(e -> e.getValue().signum() < 0
+                    && zero(precoDoSku.apply(i.cigarro().skus().get(e.getKey()))).signum() == 0);
+        }
+        return diffUnits.signum() < 0 && zero(precoDoSku.apply(i.sku())).signum() == 0;
+    }
+
     private static BigDecimal zero(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v;
     }

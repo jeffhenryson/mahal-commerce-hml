@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** Junta o que {@link Perdas#apurar} precisa: diferença em R$ de cada item, o intervalo dele e as sessões do caixa. */
@@ -85,10 +86,11 @@ public class PerdasService implements PerdasUseCase {
             if (d.diffUnits().signum() >= 0) {
                 continue;
             }
-            BigDecimal custo = d.emReais(i, sku -> {
+            Function<String, BigDecimal> custoDoSku = sku -> {
                 PrecoNaContagem p = precos.get(new Chave(a.countId(), sku));
                 return p == null ? null : p.unitCost();
-            });
+            };
+            BigDecimal custo = d.emReais(i, custoDoSku);
             BigDecimal venda = d.emReais(i, sku -> {
                 PrecoNaContagem p = precos.get(new Chave(a.countId(), sku));
                 return p == null ? null : p.salePrice();
@@ -100,8 +102,8 @@ public class PerdasService implements PerdasUseCase {
             out.add(new Perdas.Perda(a.warehouseId(), i.sku(), nome(produtos.get(i.sku()), i.sku()), i.categoryId(),
                     i.categoryId() == null ? "Sem categoria" : categorias.getOrDefault(i.categoryId(),
                             "Categoria removida"),
-                    d.diffUnits().negate(), perdido(custo), perdido(venda), i.decisao().decidedAt(), anterior,
-                    i.countedAt()));
+                    d.diffUnits().negate(), perdido(custo), perdido(venda), d.faltaSemPreco(i, custoDoSku),
+                    i.decisao().decidedAt(), anterior, i.countedAt()));
         }
         return out;
     }

@@ -84,6 +84,7 @@ class PerdasServiceTest {
 
         assertThat(p.totalCost()).isEqualByComparingTo("7.50");
         assertThat(p.totalSale()).isEqualByComparingTo("18");
+        assertThat(p.productsWithoutCost()).isZero();
         assertThat(p.topProducts()).singleElement().satisfies(i -> {
             assertThat(i.productName()).isEqualTo("Seda · Menta");
             assertThat(i.units()).isEqualByComparingTo("3");
@@ -100,13 +101,45 @@ class PerdasServiceTest {
     }
 
     @Test
-    void cigarro_somaNivelANivel() {
+    void semCustoNaFoto_perdaZerada_eProdutoContadoComoSemCusto() {
+        itens(unidades("A", "7", "10"), unidades("B", "9", "10"));
+        when(repo.precos(anyCollection())).thenReturn(List.of(
+                new PrecoNaContagem(7L, "A", null, new BigDecimal("6")),
+                new PrecoNaContagem(7L, "B", new BigDecimal("4"), new BigDecimal("6"))));
+
+        Perdas p = service.perdas(null, null, null);
+
+        assertThat(p.totalCost()).isEqualByComparingTo("4");
+        assertThat(p.productsWithoutCost()).isEqualTo(1);
+    }
+
+    /** Falta 1 maço e sobram 10 unidades soltas. */
+    private static ItemContagem cigarroComMacoFaltando() {
         CigarroDoItem niveis = CigarroDoItem.niveis(Map.of(NivelCigarro.MACO, "M", NivelCigarro.UNIDADE, "U"),
                 Map.of(NivelCigarro.MACO, 20, NivelCigarro.UNIDADE, 1));
-        itens(aprovado(ItemContagem.pendenteCigarro("U", niveis, 1L, "k").registrar(
+        return aprovado(ItemContagem.pendenteCigarro("U", niveis, 1L, "k").registrar(
                 ValoresContados.cigarro(Map.of("MACO", 2, "UNIDADE", 15)),
                 EsperadoNoMomento.cigarro(niveis, Map.of(NivelCigarro.MACO, new BigDecimal("3"),
-                        NivelCigarro.UNIDADE, new BigDecimal("5"))), false, "ana", T).item()));
+                        NivelCigarro.UNIDADE, new BigDecimal("5"))), false, "ana", T).item());
+    }
+
+    @Test
+    void cigarro_soONivelEmFaltaContaComoSemCusto() {
+        itens(cigarroComMacoFaltando());
+        when(repo.precos(anyCollection())).thenReturn(List.of(
+                new PrecoNaContagem(7L, "M", null, null),
+                new PrecoNaContagem(7L, "U", new BigDecimal("0.50"), null)));
+        assertThat(service.perdas(null, null, null).productsWithoutCost()).isEqualTo(1);
+
+        when(repo.precos(anyCollection())).thenReturn(List.of(
+                new PrecoNaContagem(7L, "M", new BigDecimal("8"), null),
+                new PrecoNaContagem(7L, "U", null, null)));
+        assertThat(service.perdas(null, null, null).productsWithoutCost()).isZero();
+    }
+
+    @Test
+    void cigarro_somaNivelANivel() {
+        itens(cigarroComMacoFaltando());
         when(repo.precos(anyCollection())).thenReturn(List.of(
                 new PrecoNaContagem(7L, "M", new BigDecimal("8"), new BigDecimal("12")),
                 new PrecoNaContagem(7L, "U", new BigDecimal("0.50"), new BigDecimal("2"))));

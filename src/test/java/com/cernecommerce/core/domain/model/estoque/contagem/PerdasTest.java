@@ -20,9 +20,14 @@ class PerdasTest {
     private static final Instant ATE = Instant.parse("2026-12-05T03:00:00Z");
 
     private static Perdas.Perda perda(String sku, Long categoria, String custo, Instant at, Instant desde) {
+        return perda(sku, categoria, custo, false, at, desde);
+    }
+
+    private static Perdas.Perda perda(String sku, Long categoria, String custo, boolean semCusto, Instant at,
+            Instant desde) {
         return new Perdas.Perda(1L, sku, "Produto " + sku, categoria, categoria == null ? "Sem categoria" : "Cat",
-                new BigDecimal("10"), new BigDecimal(custo), new BigDecimal(custo).multiply(BigDecimal.TWO), at, desde,
-                ATE);
+                new BigDecimal("10"), new BigDecimal(custo), new BigDecimal(custo).multiply(BigDecimal.TWO), semCusto,
+                at, desde, ATE);
     }
 
     private static Perdas.Sessao sessao(Long deposito, String operador, String inicio, String fim) {
@@ -106,6 +111,14 @@ class PerdasTest {
                 .containsExactly(tuple("B", 1), tuple("A", 2));
         assertThat(p.byCategory()).extracting(Perdas.PorCategoria::categoryId, Perdas.PorCategoria::cost)
                 .containsExactly(tuple(null, new BigDecimal("50.00")), tuple(1L, new BigDecimal("30.00")));
+    }
+
+    @Test
+    void semCusto_contaCadaProdutoUmaVez() {
+        Perdas p = apurar(List.of(perda("A", 1L, "0.00", true, ATE, null), perda("A", 1L, "0.00", true, DESDE, null),
+                perda("B", 1L, "0.00", true, ATE, null), perda("C", 1L, "10.00", ATE, null)));
+        assertThat(p.productsWithoutCost()).isEqualTo(2);
+        assertThat(p.totalCost()).isEqualByComparingTo("10");
     }
 
     @Test
