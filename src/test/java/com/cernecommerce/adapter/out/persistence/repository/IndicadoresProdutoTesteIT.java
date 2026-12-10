@@ -30,14 +30,13 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V219 contra banco (perfil dev, H2): pedido com Produto teste sai de todos os números de indicadores, e a
- * marcação vale para o passado. Também roda o JPQL novo do carrossel e do "Precisa de você", que só falharia
- * em execução.
+ * Produto em teste (V222 reverte a exclusão da V219): as vendas dele são reais e continuam em todos os
+ * números de indicadores. Também roda o JPQL do carrossel e do "Precisa de você", que só falharia em execução.
  */
 @SpringBootTest
 @ActiveProfiles("dev")
 @Transactional
-class IndicadoresVendaTesteIT {
+class IndicadoresProdutoTesteIT {
 
     @Autowired OrderRepositoryImpl orderRepository;
     @Autowired SalesAnalyticsRepositoryImpl analytics;
@@ -83,13 +82,8 @@ class IndicadoresVendaTesteIT {
         return warehouseJpaRepository.save(w).getCode();
     }
 
-    private BigDecimal receita() {
-        return orderReportRepository.summarize(null, null, null, null, T.minusSeconds(60), T.plusSeconds(60), 10)
-                .totalRevenueNet();
-    }
-
     @Test
-    void produtoTeste_tiraOPedidoDeTodosOsNumeros_eDesmarcarDevolve() {
+    void produtoEmTeste_continuaEmTodosOsNumeros() {
         String wh = deposito();
         String teste = "VT-PIT-" + UUID.randomUUID().toString().substring(0, 4);
         String real = "VT-CARV-" + UUID.randomUUID().toString().substring(0, 4);
@@ -100,22 +94,19 @@ class IndicadoresVendaTesteIT {
         venda(wh, real, "3");      // R$ 30
         em.flush();
 
-        assertThat(receita()).isEqualByComparingTo("6030.00");
-        assertThat(productJpaRepository.findTestProductBySku(teste)).contains(false);
-
         productJpaRepository.updateTestProduct(teste, true);
 
         assertThat(productJpaRepository.findTestProductBySku(teste)).contains(true);
         assertThat(productJpaRepository.findTestProductSkus()).contains(teste);
         OrderSummary resumo = orderReportRepository.summarize(null, null, null, null, T.minusSeconds(60),
                 T.plusSeconds(60), 10);
-        assertThat(resumo.totalRevenueNet()).isEqualByComparingTo("30.00");
-        assertThat(resumo.totalOrders()).isEqualTo(1);
-        assertThat(resumo.topProducts()).extracting(OrderSummary.TopProduct::sku).containsExactly(real);
-        assertThat(analytics.paidOrders(null, null, T.minusSeconds(60), T.plusSeconds(60))).hasSize(1);
+        assertThat(resumo.totalRevenueNet()).isEqualByComparingTo("6030.00");
+        assertThat(resumo.totalOrders()).isEqualTo(3);
+        assertThat(resumo.topProducts()).extracting(OrderSummary.TopProduct::sku).startsWith(teste);
+        assertThat(analytics.paidOrders(null, null, T.minusSeconds(60), T.plusSeconds(60))).hasSize(3);
         assertThat(orderReportRepository.findTopProducts(null, null, null, T.minusSeconds(60), T.plusSeconds(60),
-                10, true, null)).extracting(OrderSummary.TopProduct::sku).containsExactly(real);
-        assertThat(dashboardRepository.vendasRecentes(T.minusSeconds(60), 10)).hasSize(1);
+                10, true, null)).extracting(OrderSummary.TopProduct::sku).containsExactly(teste, real);
+        assertThat(dashboardRepository.vendasRecentes(T.minusSeconds(60), 10)).hasSize(3);
 
         // Salvar o produto pelo caminho normal não zera a marcação (coluna só leitura na entity).
         ProductEntity p = productJpaRepository.findAll().stream().filter(e -> e.getSku().equals(teste))
@@ -124,9 +115,6 @@ class IndicadoresVendaTesteIT {
         productJpaRepository.saveAndFlush(p);
         em.clear();
         assertThat(productJpaRepository.findTestProductBySku(teste)).contains(true);
-
-        productJpaRepository.updateTestProduct(teste, false);
-        assertThat(receita()).isEqualByComparingTo("6030.00");
     }
 
     @Test

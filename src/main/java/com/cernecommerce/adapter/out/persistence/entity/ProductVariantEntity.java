@@ -65,6 +65,12 @@ public class ProductVariantEntity {
     @Column(name = "barcode", length = 14)
     private String barcode;
 
+    // V223 — "Controlar por caixas". Só leitura aqui pelo mesmo motivo de test_product: o save monta a entity a partir
+    // do domínio, que não carrega a flag, e zeraria o interruptor a cada edição. Escrita: StockBoxRepositoryImpl.
+    @Column(name = "box_controlled", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean boxControlled;
+
     // EST-F056 — foto própria da variação (V217). Nula: o canal usa a capa do produto.
     @Column(name = "image_url", length = 2048)
     private String imageUrl;

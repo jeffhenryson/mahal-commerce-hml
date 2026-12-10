@@ -3,6 +3,7 @@ package com.cernecommerce.adapter.in.dtos.response;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 @Data
@@ -82,11 +83,26 @@ public class ProductResponseDTO {
     private boolean sampleProduct;
 
     /**
-     * V219 — Produto teste (sai dos indicadores). Preenchido no detalhe ({@code GET /estoque/products/{sku}})
-     * e na resposta do PATCH; nas listagens vem nulo — a lista dos marcados é
-     * {@code GET /estoque/products/produto-teste}.
+     * Produto em teste (em avaliação de compra, V219/V222). Preenchido no detalhe, no PATCH e nas listagens de
+     * {@code GET /estoque/products}; nulo nos outros lugares que reaproveitam o DTO.
      */
     private Boolean testProduct;
+
+    /**
+     * V222 — coluna "Teste: dia 12/30 · 60%" da lista do catálogo no servidor; nulo fora de teste e nas outras
+     * respostas.
+     */
+    private TesteCatalogo teste;
+
+    /** V223 — "Controlar por caixas" no SKU da base. Preenchido no detalhe e nas listas. */
+    private Boolean boxControlled;
+
+    /** V224 — caixas do SKU da base no depósito padrão (ou o da lista); nulo quando não é controlado por caixas. */
+    private StockBoxResponses.Summary boxSummary;
+
+    /** O teste aberto do produto, resumido para a lista do catálogo. */
+    public record TesteCatalogo(int diaAtual, int prazoDias, java.math.BigDecimal percentVendido) {
+    }
 
     /** Elegível a entrar como componente de kit. */
     private boolean kitComponentEligible;
@@ -132,4 +148,38 @@ public class ProductResponseDTO {
 
     /** {@code RASCUNHO}, {@code ATIVO} ou {@code ARQUIVADO} (EST-F023, EST-F054). */
     private String status;
+
+    // ---- Lista do catálogo no servidor (PROMPT_BACKEND_CATALOGO_LISTA §2) --------------------------
+    // Só vêm em GET /estoque/products quando a lista usa um parâmetro novo (vendasDe, situacao, ...)
+    // ou uma ordenação nova. Nulos no detalhe e na lista de sempre.
+
+    /** Saldo no armazém; produto com variações = soma delas; kit de receita = quantos dá para montar. */
+    private BigDecimal estoqueAtual;
+
+    /** Unidades vendidas na janela {@code vendasDe..vendasAte}; nulo sem janela. */
+    private BigDecimal vendidosPeriodo;
+
+    /** Unidades na janela anterior, de mesmo tamanho, logo antes de {@code vendasDe}; nulo sem janela. */
+    private BigDecimal vendidosPeriodoAnterior;
+
+    /** Receita líquida dos itens na janela (quantidade × preço − desconto); nulo sem janela. */
+    private BigDecimal faturamentoPeriodo;
+
+    /** Última venda de sempre, não só da janela. Nulo se nunca vendeu. */
+    private Instant ultimaVendaEm;
+
+    /** {@code estoqueAtual ÷ (vendidosPeriodo ÷ dias da janela)}; nulo sem venda na janela; 0 com saldo &le; 0. */
+    private BigDecimal coberturaDias;
+
+    /** Preço efetivo − custo; nulo sem custo. */
+    private BigDecimal lucroUnidade;
+
+    /** {@code max(estoqueAtual, 0) × costPrice}; 0 sem custo. */
+    private BigDecimal valorEstoque;
+
+    /** Cadastro do produto. */
+    private Instant createdAt;
+
+    /** Última alteração do produto. */
+    private Instant updatedAt;
 }

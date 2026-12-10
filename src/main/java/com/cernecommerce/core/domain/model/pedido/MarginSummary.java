@@ -40,7 +40,20 @@ public record MarginSummary(
 
     /**
      * {@code productName} cai para o próprio {@code sku} quando o produto foi renomeado ou
-     * excluído depois da venda — mesma regra de {@link OrderSummary.TopProduct}.
+     * excluído depois da venda — mesma regra de {@link OrderSummary.TopProduct}. {@code testProduct}: o
+     * produto (ou o pai da variação) está em teste.
      */
-    public record MarginByProduct(String sku, String productName, BigDecimal quantitySold, BigDecimal margin) {}
+    public record MarginByProduct(String sku, String productName, BigDecimal quantitySold, BigDecimal margin,
+            boolean testProduct) {
+
+        public MarginByProduct(String sku, String productName, BigDecimal quantitySold, BigDecimal margin) {
+            this(sku, productName, quantitySold, margin, false);
+        }
+    }
+
+    /** O mesmo relatório com o ranking trocado (ex.: enriquecido com o selo "Em teste"). */
+    public MarginSummary withTopProductsByMargin(List<MarginByProduct> ranking) {
+        return new MarginSummary(itemsConsidered, totalRevenueNet, totalCost, totalMargin, marginPercent, ranking,
+                promotionDiscountTotal, otherDiscountTotal);
+    }
 }

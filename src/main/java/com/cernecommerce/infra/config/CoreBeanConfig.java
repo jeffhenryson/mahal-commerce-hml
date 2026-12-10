@@ -637,7 +637,10 @@ class CoreBeanConfig {
             // ARRIVED e avisa os clientes. Desligado por padrão.
             @Value("${estoque.product-requests.auto-arrive-on-stock-entry:false}") boolean productRequestAutoArrive,
             org.springframework.beans.factory.ObjectProvider<com.cernecommerce.core.ports.out.estoque.StockEntryListener>
-                    stockEntryListener) {
+                    stockEntryListener,
+            org.springframework.beans.factory.ObjectProvider<com.cernecommerce.core.ports.in.ProdutoTesteUseCase>
+                    produtoTesteUseCase,
+            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository) {
         EstoqueService service = new EstoqueService(productRepository, warehouseRepository, stockBalanceRepository,
                 stockMovementRepository, reorderPointRepository, stockIntegrityRepository,
                 stockCountRepository, stockReservationRepository, notificationUseCase, userRepository,
@@ -649,7 +652,55 @@ class CoreBeanConfig {
             // Resolvido na hora do uso: o listener depende do caso de uso dos pedidos, não do estoque.
             service.setStockEntryListener(skus -> stockEntryListener.getObject().onStockEntry(skus));
         }
+        // V222 — produtos em teste: o lote que esgota vai para "Para decidir" na hora, e o reprovado com
+        // "desativar ao zerar" é inativado quando o saldo zera. Resolvido no uso: o serviço depende do estoque.
+        service.setMovimentacaoListener(skus -> produtoTesteUseCase.getObject().aposMovimentacao(skus));
+        // V223/V224 — caixas: a ENTRADA com composição cria as caixas e a SAIDA as consome.
+        service.setStockBoxRepository(stockBoxRepository);
         return service;
+    }
+
+    /** Caixas (PROMPT_BACKEND_CAIXAS_CONTAGEM §1, V223/V224): interruptor, leitura, abrir à mão e alertas. */
+    @Bean
+    com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase(
+            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository,
+            ProductRepository productRepository, WarehouseRepository warehouseRepository,
+            SkuPackagingRepository skuPackagingRepository, CategoryRepository categoryRepository,
+            com.cernecommerce.core.ports.out.estoque.EstoqueConfigRepository estoqueConfigRepository,
+            OrderRepository orderRepository, AuditEventPublisherPort auditEventPublisherPort,
+            SystemConfigPort systemConfigPort) {
+        return new com.cernecommerce.core.service.CaixaService(stockBoxRepository, productRepository,
+                warehouseRepository, skuPackagingRepository, categoryRepository, estoqueConfigRepository,
+                orderRepository, auditEventPublisherPort, systemConfigPort, Clock.systemUTC());
+    }
+
+    /** Contagem cega até o envio (PROMPT_BACKEND_CAIXAS_CONTAGEM §2, V225–V227). */
+    @Bean
+    com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase(
+            com.cernecommerce.core.ports.out.estoque.ContagemCegaRepository contagemCegaRepository,
+            com.cernecommerce.core.ports.out.estoque.StockCountRepository stockCountRepository,
+            WarehouseRepository warehouseRepository,
+            com.cernecommerce.core.ports.out.estoque.StockBalanceRepository stockBalanceRepository,
+            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository,
+            com.cernecommerce.core.ports.out.estoque.EstoqueConfigRepository estoqueConfigRepository,
+            AuditEventPublisherPort auditEventPublisherPort,
+            com.cernecommerce.core.ports.in.EstoqueUseCase estoqueUseCase,
+            com.cernecommerce.core.ports.out.estoque.SkuPackagingRepository skuPackagingRepository) {
+        // Fatia C: a aprovação lança os ajustes pelo EstoqueUseCase (mesma transação); o cigarro por modelo sai da
+        // cadeia de embalagem (EST-F032).
+        return new com.cernecommerce.core.service.ContagemCegaService(contagemCegaRepository, stockCountRepository,
+                warehouseRepository, stockBalanceRepository, stockBoxRepository, estoqueConfigRepository,
+                auditEventPublisherPort, Clock.systemUTC(), estoqueUseCase, skuPackagingRepository);
+    }
+
+    /** Perdas apuradas nas contagens (PROMPT_BACKEND_CAIXAS_CONTAGEM §2.7). */
+    @Bean
+    com.cernecommerce.core.ports.in.PerdasUseCase perdasUseCase(
+            com.cernecommerce.core.ports.out.estoque.PerdasRepository perdasRepository,
+            com.cernecommerce.core.ports.out.estoque.ContagemCegaRepository contagemCegaRepository,
+            WarehouseRepository warehouseRepository) {
+        return new com.cernecommerce.core.service.PerdasService(perdasRepository, contagemCegaRepository,
+                warehouseRepository);
     }
 
     /** Pedidos de clientes (Estoque › Pedidos de clientes): produtos que a loja não tem. */
@@ -715,8 +766,39 @@ class CoreBeanConfig {
     @Bean
     com.cernecommerce.core.ports.in.DashboardUseCase dashboardUseCase(
             com.cernecommerce.core.ports.out.dashboard.DashboardRepository dashboardRepository,
-            com.cernecommerce.core.ports.out.estoque.ReorderPointRepository reorderPointRepository) {
-        return new com.cernecommerce.core.service.DashboardService(dashboardRepository, reorderPointRepository);
+            com.cernecommerce.core.ports.out.estoque.ReorderPointRepository reorderPointRepository,
+            com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase,
+            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase) {
+        return new com.cernecommerce.core.service.DashboardService(dashboardRepository, reorderPointRepository,
+                produtoTesteUseCase, contagemCegaUseCase, Clock.systemUTC());
+    }
+
+    /** Produtos em teste (PROMPT_BACKEND_PRODUTOS_EM_TESTE, V222): tempo até vender, veredito e recompra. */
+    @Bean
+    com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase(
+            com.cernecommerce.core.ports.out.estoque.ProdutoTesteRepository produtoTesteRepository,
+            com.cernecommerce.core.ports.out.estoque.EstoqueConfigRepository estoqueConfigRepository,
+            com.cernecommerce.core.ports.out.estoque.ProdutoTesteDadosQuery produtoTesteDadosQuery,
+            ProductRepository productRepository,
+            org.springframework.beans.factory.ObjectProvider<EstoqueUseCase> estoqueUseCase,
+            NotificationUseCase notificationUseCase, UserRepository userRepository,
+            AuditEventPublisherPort auditEventPublisherPort, AfterCommitExecutor afterCommitExecutor,
+            SystemConfigPort systemConfigPort) {
+        return new com.cernecommerce.core.service.ProdutoTesteService(produtoTesteRepository,
+                estoqueConfigRepository, produtoTesteDadosQuery, productRepository, estoqueUseCase::getObject,
+                notificationUseCase, userRepository, auditEventPublisherPort, afterCommitExecutor, systemConfigPort,
+                Clock.systemUTC());
+    }
+
+    /** Catálogo › lista no servidor (PROMPT_BACKEND_CATALOGO_LISTA): ordenação, filtros, saldo e vendas. */
+    @Bean
+    com.cernecommerce.core.ports.in.CatalogoListaUseCase catalogoListaUseCase(
+            com.cernecommerce.core.ports.out.estoque.CatalogoListaQuery catalogoListaQuery,
+            ProductRepository productRepository, WarehouseRepository warehouseRepository,
+            SupplierRepository supplierRepository, SystemConfigPort systemConfigPort,
+            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository) {
+        return new com.cernecommerce.core.service.CatalogoListaService(catalogoListaQuery, productRepository,
+                warehouseRepository, supplierRepository, systemConfigPort, horarioLojaRepository, Clock.systemUTC());
     }
 
     /** V215 — horário de funcionamento da loja física. */

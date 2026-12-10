@@ -339,7 +339,8 @@ public class PdvController {
         // PDV-F043 — reenvio da mesma venda: nada aconteceu agora, então nenhum evento é publicado de
         // novo (estoque, cashback, automação de pós-venda). 200 com o pedido que já existia.
         if (registration.replayed()) {
-            return ResponseEntity.ok(orderConverter.toResponse(order, pdvUseCase.getOrderPayments(order.id())));
+            return ResponseEntity.ok(comCaixas(orderConverter.toResponse(order,
+                    pdvUseCase.getOrderPayments(order.id())), order.id()));
         }
 
         // EST-C004: a venda é o caminho de maior volume de movimentação de estoque. É um evento por
@@ -370,7 +371,27 @@ public class PdvController {
         }
         publisher.publishEvent(AuditEvent.of(EventType.PDV_SALE_COMPLETED, authentication.getName(), saleDetails));
         return ResponseEntity.status(201)
-                .body(orderConverter.toResponse(order, pdvUseCase.getOrderPayments(order.id())));
+                .body(comCaixas(orderConverter.toResponse(order, pdvUseCase.getOrderPayments(order.id())),
+                        order.id()));
+    }
+
+    /** V224 — caixas: as que esta venda abriu ("Caixa CX-0142 aberta (12 un.)"). */
+    private com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCaixaUseCase(com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase) {
+        this.caixaUseCase = caixaUseCase;
+    }
+
+    private OrderResponseDTO comCaixas(OrderResponseDTO dto, Long orderId) {
+        if (caixaUseCase != null && dto != null && orderId != null) {
+            var abertas = caixaUseCase.abertasPeloPedido(orderId);
+            if (!abertas.isEmpty()) {
+                dto.setBoxesOpened(abertas.stream()
+                        .map(com.cernecommerce.adapter.in.dtos.response.StockBoxResponses.Opened::from).toList());
+            }
+        }
+        return dto;
     }
 
     @Operation(summary = "Consulta um pedido pelo id, com os pagamentos")

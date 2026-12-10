@@ -187,6 +187,19 @@ public class ComprasController {
                         "type", MovementType.ENTRADA.name(),
                         "skus", items.stream().map(GoodsReceiptItem::sku).toList(),
                         "itemCount", items.size())));
-        return ResponseEntity.status(201).body(goodsReceiptConverter.toResponse(receipt));
+        return ResponseEntity.status(201).body(comCaixas(goodsReceiptConverter.toResponse(receipt), receipt.id()));
+    }
+
+    /** V224 — caixas criadas no recebimento, para as etiquetas. */
+    private com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCaixaUseCase(com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase) {
+        this.caixaUseCase = caixaUseCase;
+    }
+
+    private GoodsReceiptResponseDTO comCaixas(GoodsReceiptResponseDTO dto, Long receiptId) {
+        return caixaUseCase == null ? dto
+                : goodsReceiptConverter.comCaixas(dto, caixaUseCase.criadasNoRecebimento(receiptId));
     }
 }

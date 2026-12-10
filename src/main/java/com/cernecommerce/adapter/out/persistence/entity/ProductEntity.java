@@ -173,12 +173,18 @@ public class ProductEntity {
     @Column(name = "sample_product", nullable = false)
     private boolean sampleProduct;
 
-    // Produto teste (V219): venda com ele sai dos indicadores. Só leitura aqui de propósito — o save do
+    // Produto em teste (V219/V222): em avaliação de compra, vendas reais. Só leitura aqui de propósito — o save do
     // produto monta a entity a partir do domínio, que não carrega a flag, e zeraria a marcação a cada
     // edição. A escrita é a UPDATE nativa de ProductJpaRepository.updateTestProduct.
     @Column(name = "test_product", nullable = false, insertable = false, updatable = false)
     @org.hibernate.annotations.ColumnDefault("false")
     private boolean testProduct;
+
+    // V223 — "Controlar por caixas". Só leitura aqui pelo mesmo motivo de test_product: o save monta a entity a partir
+    // do domínio, que não carrega a flag, e zeraria o interruptor a cada edição. Escrita: StockBoxRepositoryImpl.
+    @Column(name = "box_controlled", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean boxControlled;
 
     // Elegível a entrar como componente de kit (opt-in) — checado em EstoqueService.defineKitRecipe.
     @Column(name = "kit_component_eligible", nullable = false)
@@ -230,4 +236,17 @@ public class ProductEntity {
 
     @Column(name = "archived_by", length = 100, insertable = false, updatable = false)
     private String archivedBy;
+
+    // V220 — cadastro, preenchido pelo DEFAULT do banco. Só leitura pelo mesmo motivo de archived_at:
+    // save() monta a entidade do zero e zeraria a data a cada edição.
+    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("CURRENT_TIMESTAMP")
+    private Instant createdAt;
+
+    // V220 — última alteração: o Hibernate grava no insert e em todo update da entidade. As UPDATEs
+    // nativas de ProductJpaRepository (arquivar, restaurar, produto teste) gravam por conta própria.
+    @Column(name = "updated_at", nullable = false)
+    @org.hibernate.annotations.UpdateTimestamp
+    @org.hibernate.annotations.ColumnDefault("CURRENT_TIMESTAMP")
+    private Instant updatedAt;
 }

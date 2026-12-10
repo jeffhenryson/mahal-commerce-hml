@@ -109,7 +109,7 @@ class AtividadeTest {
                 "Meta de novembro definida em R$ 4.500 (mês já fechado)",
                 "Limite de crédito de Fernanda Alves: R$ 100 → R$ 200",
                 "Limite de crédito no balcão de Fernanda Alves: sem limite → R$ 150,50",
-                "Piteira Gold marcado como Produto teste — sai dos indicadores");
+                "Piteira Gold entrou em teste");
         assertThat(feed).allSatisfy(i -> assertThat(i.frase()).doesNotMatch(".*[A-Z]{3,}_[A-Z_]+.*"));
     }
 

@@ -20,9 +20,12 @@ import java.util.Optional;
 public class StockCountRepositoryImpl implements StockCountRepository {
 
     private final StockCountJpaRepository stockCountJpaRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-    public StockCountRepositoryImpl(StockCountJpaRepository stockCountJpaRepository) {
+    public StockCountRepositoryImpl(StockCountJpaRepository stockCountJpaRepository,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.stockCountJpaRepository = stockCountJpaRepository;
+        this.jdbc = jdbc;
     }
 
     @Override
@@ -45,7 +48,23 @@ public class StockCountRepositoryImpl implements StockCountRepository {
             itemEntity.setLotCode(item.lotCode());
             entity.getItems().add(itemEntity);
         }
-        return toDomain(stockCountJpaRepository.save(entity));
+        boolean nova = entity.getId() == null;
+        StockCountEntity salva = stockCountJpaRepository.saveAndFlush(entity);
+        if (nova) {
+            // V225 — o "#12" da loja: o próximo número, gravado logo depois do insert. O índice único barra a
+            // corrida rara de dois balanços abertos no mesmo instante.
+            jdbc.update("UPDATE stock_count SET display_number = "
+                    + "(SELECT COALESCE(MAX(display_number), 0) + 1 FROM stock_count) WHERE id = ?", salva.getId());
+        }
+        return toDomain(salva);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isBlind(Long id) {
+        Boolean blind = jdbc.query("SELECT blind FROM stock_count WHERE id = ?",
+                rs -> rs.next() ? rs.getBoolean(1) : Boolean.FALSE, id);
+        return Boolean.TRUE.equals(blind);
     }
 
     @Override
@@ -58,7 +77,7 @@ public class StockCountRepositoryImpl implements StockCountRepository {
     @Transactional(readOnly = true)
     public Optional<StockCount> findOpenByWarehouseId(Long warehouseId) {
         return stockCountJpaRepository
-                .findByWarehouseIdAndStatus(warehouseId, StockCountStatus.ABERTA.name())
+                .findFirstByWarehouseIdAndStatusOrderByIdAsc(warehouseId, StockCountStatus.ABERTA.name())
                 .map(this::toDomain);
     }
 
@@ -72,8 +91,21 @@ public class StockCountRepositoryImpl implements StockCountRepository {
         return new PageResult<>(content, page, size, idPage.getTotalElements(), idPage.getTotalPages());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<StockCount> findByWarehouseIdAndStatus(Long warehouseId, StockCountStatus status, int page,
+            int size) {
+        Page<Long> idPage = stockCountJpaRepository
+                .findIdsByWarehouseIdAndStatus(warehouseId, status.name(), PageRequest.of(page, size));
+        List<StockCount> content = idPage.getContent().isEmpty() ? List.of() : stockCountJpaRepository
+                .findAllByIdsWithItems(idPage.getContent()).stream().map(this::toDomain).toList();
+        return new PageResult<>(content, page, size, idPage.getTotalElements(), idPage.getTotalPages());
+    }
+
     private StockCount toDomain(StockCountEntity e) {
+        // V227 — item da contagem cega ainda não contado (counted_quantity nula) não é item do balanço antigo.
         List<StockCountItem> items = e.getItems().stream()
+                .filter(i -> i.getCountedQuantity() != null)
                 .map(i -> StockCountItem.of(i.getId(), i.getSku(), i.getCountedQuantity(),
                         i.getExpectedQuantity(), i.getDifference(), i.getLotCode()))
                 .toList();

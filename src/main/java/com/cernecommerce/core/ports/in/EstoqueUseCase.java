@@ -348,8 +348,8 @@ public interface EstoqueUseCase {
     void setMarketplaceVisibility(List<String> skus, boolean visible);
 
     /**
-     * V219 — marca ou desmarca o produto como Produto teste: pedido com ele sai de todos os números de
-     * Indicadores e do Dashboard, inclusive retroativamente.
+     * V219 — grava só a flag de Produto em teste. O controller usa {@code ProdutoTesteUseCase#marcar}, que
+     * também abre ou descarta o teste (V222).
      *
      * @return o valor anterior da flag
      * @throws com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException SKU (pai) inexistente
@@ -1596,6 +1596,22 @@ public interface EstoqueUseCase {
             Long goodsReceiptId);
 
     /**
+     * V224 — ENTRADA com a composição em caixas (PROMPT_BACKEND_CAIXAS_CONTAGEM §1.3): a mesma ENTRADA de
+     * {@link #adjustStock}, e na mesma transação uma caixa {@code FECHADA} por item de {@code composition.boxes()}
+     * (o resto entra solto). {@code Σ boxes + loose} precisa ser {@code quantity} (400
+     * {@code BOX_COMPOSITION_MISMATCH}); SKU que não é controlado por caixas recusa (422
+     * {@code BOX_CONTROL_DISABLED}). Sem composição, quem chama usa {@link #adjustStock} e tudo entra solto.
+     */
+    EntradaComCaixas adjustStockWithBoxes(String sku, String warehouseCode, BigDecimal quantity,
+            com.cernecommerce.core.domain.model.estoque.caixa.BoxComposition composition, String reason,
+            String username, BigDecimal unitCost, Long goodsReceiptId);
+
+    /** O saldo depois da ENTRADA e as caixas criadas (já com código, para as etiquetas). */
+    record EntradaComCaixas(StockBalance balance,
+            java.util.List<com.cernecommerce.core.domain.model.estoque.caixa.StockBox> boxesCreated) {
+    }
+
+    /**
      * Lista os lotes de um SKU num depósito (EST-F008), do que vence primeiro em diante. Lista
      * vazia se o SKU não é lote-rastreado ou ainda não recebeu nenhum lote — não é erro, é o
      * estado normal de todo SKU antes do primeiro {@code adjustStock(ENTRADA)} com lote.
@@ -1807,6 +1823,10 @@ public interface EstoqueUseCase {
 
     /** Balanços de um depósito, dos mais recentes para os mais antigos. */
     PageResult<StockCount> listStockCounts(String warehouseCode, int page, int size);
+
+    /** V225 — só os de um status ({@code null} = todos). */
+    PageResult<StockCount> listStockCounts(String warehouseCode,
+            com.cernecommerce.core.domain.model.estoque.StockCountStatus status, int page, int size);
 
     // ---------------------------------------------------------------------------------------
     // Reserva de estoque (EST-F021)

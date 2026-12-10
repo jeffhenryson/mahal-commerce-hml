@@ -29,4 +29,6 @@ public class StockBalanceResponseDTO {
     private BigDecimal averageCost;
     /** Unidade de medida do produto dono do saldo. Nula quando o SKU não resolve mais a um produto. */
     private String unit;
+    /** V224 — caixas criadas por esta ENTRADA (com composição), para as etiquetas. Nulo fora disso. */
+    private java.util.List<StockBoxResponses.Created> boxesCreated;
 }

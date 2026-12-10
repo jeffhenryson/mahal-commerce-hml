@@ -153,7 +153,7 @@ public class FerramentasEstoque implements ProvedorFerramentas {
             PageResult<ProductResponseDTO> page = corpo(estoque.listProducts(0, limite(in, 10, 20),
                     texto(in, "busca", 100), texto(in, "categoria", 100), texto(in, "marca", 100), null, null, null,
                     enumOpcional(in, "status", ProductStatus.class), null, null, null,
-                    ProductSortField.NAME, SortDirection.ASC));
+                    ProductSortField.NAME, SortDirection.ASC, null));
             produtos = page.content();
             total = page.totalElements();
         }

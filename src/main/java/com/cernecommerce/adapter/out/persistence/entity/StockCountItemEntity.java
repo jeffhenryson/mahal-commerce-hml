@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 @Getter
 @Setter
@@ -32,7 +33,8 @@ public class StockCountItemEntity {
     @Column(nullable = false, length = 50)
     private String sku;
 
-    @Column(name = "counted_quantity", nullable = false, precision = 14, scale = 3)
+    // V227 — nula no item da contagem cega ainda não contado.
+    @Column(name = "counted_quantity", precision = 14, scale = 3)
     private BigDecimal countedQuantity;
 
     /** Nulo enquanto a contagem está aberta; preenchido no fechamento. */
@@ -44,4 +46,87 @@ public class StockCountItemEntity {
 
     @Column(name = "lot_code", length = 50)
     private String lotCode;
+
+    // ── V227 contagem cega: só leitura aqui; escritas por ContagemCegaRepositoryImpl.
+    @Column(name = "kind", nullable = false, length = 10, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("'UNIDADES'")
+    private String kind;
+
+    @Column(name = "category_id", insertable = false, updatable = false)
+    private Long categoryId;
+
+    @Column(name = "sort_key", length = 400, insertable = false, updatable = false)
+    private String sortKey;
+
+    @Column(name = "counted_closed_boxes", insertable = false, updatable = false)
+    private Integer countedClosedBoxes;
+
+    @Column(name = "counted_loose", precision = 14, scale = 3, insertable = false, updatable = false)
+    private BigDecimal countedLoose;
+
+    @Column(name = "counted_packaging", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String countedPackaging;
+
+    @Column(name = "counted_at", insertable = false, updatable = false)
+    private Instant countedAt;
+
+    @Column(name = "counted_by", length = 80, insertable = false, updatable = false)
+    private String countedBy;
+
+    @Column(name = "recounted", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean recounted;
+
+    @Column(name = "first_attempt", precision = 14, scale = 3, insertable = false, updatable = false)
+    private BigDecimal firstAttempt;
+
+    @Column(name = "scanned_box_codes", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String scannedBoxCodes;
+
+    @Column(name = "expected_at_count", precision = 14, scale = 3, insertable = false, updatable = false)
+    private BigDecimal expectedAtCount;
+
+    @Column(name = "expected_closed_at_count", insertable = false, updatable = false)
+    private Integer expectedClosedAtCount;
+
+    @Column(name = "expected_loose_at_count", precision = 14, scale = 3, insertable = false, updatable = false)
+    private BigDecimal expectedLooseAtCount;
+
+    @Column(name = "skipped", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean skipped;
+
+    @Column(name = "not_found", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean notFound;
+
+    @Column(name = "assigned_to", length = 80, insertable = false, updatable = false)
+    private String assignedTo;
+
+    @Column(name = "reason", length = 30, insertable = false, updatable = false)
+    private String reason;
+
+    @Column(name = "reason_text", length = 500, insertable = false, updatable = false)
+    private String reasonText;
+
+    @Column(name = "decision", length = 12, insertable = false, updatable = false)
+    private String decision;
+
+    @Column(name = "decided_by", length = 80, insertable = false, updatable = false)
+    private String decidedBy;
+
+    @Column(name = "decided_at", insertable = false, updatable = false)
+    private Instant decidedAt;
+
+    @Column(name = "recount_requested_for", length = 80, insertable = false, updatable = false)
+    private String recountRequestedFor;
+
+    /** V228 — cigarro por modelo: SKU e fator de cada nível (JSON). Escrito por {@code ContagemCegaRepositoryImpl}. */
+    @Column(name = "packaging_levels", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String packagingLevels;
+
+    /** V228 — esperado por nível no momento da contagem (JSON). */
+    @Column(name = "expected_packaging", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String expectedPackaging;
+
 }

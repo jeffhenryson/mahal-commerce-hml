@@ -166,13 +166,30 @@ public class EstoqueController {
     private final ApplicationEventPublisher publisher;
     private final ComprasUseCase comprasUseCase;
     private final ReplenishmentListDTOConverter replenishmentListConverter;
+    /** Lista do catálogo no servidor (PROMPT_BACKEND_CATALOGO_LISTA). */
+    private final com.cernecommerce.core.ports.in.CatalogoListaUseCase catalogoListaUseCase;
 
+    /** Sem a lista do catálogo no servidor: os testes que não tocam nela. */
     public EstoqueController(EstoqueUseCase estoqueUseCase, ProductDTOConverter converter,
             WarehouseDTOConverter warehouseConverter, StockMovementDTOConverter movementConverter,
             StockCountDTOConverter stockCountConverter, StockReservationDTOConverter reservationConverter,
             CategoryDTOConverter categoryConverter, BrandDTOConverter brandConverter,
             ProductImageUseCase productImageUseCase, ApplicationEventPublisher publisher,
             ComprasUseCase comprasUseCase, ReplenishmentListDTOConverter replenishmentListConverter) {
+        this(estoqueUseCase, converter, warehouseConverter, movementConverter, stockCountConverter,
+                reservationConverter, categoryConverter, brandConverter, productImageUseCase, publisher,
+                comprasUseCase, replenishmentListConverter, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public EstoqueController(EstoqueUseCase estoqueUseCase, ProductDTOConverter converter,
+            WarehouseDTOConverter warehouseConverter, StockMovementDTOConverter movementConverter,
+            StockCountDTOConverter stockCountConverter, StockReservationDTOConverter reservationConverter,
+            CategoryDTOConverter categoryConverter, BrandDTOConverter brandConverter,
+            ProductImageUseCase productImageUseCase, ApplicationEventPublisher publisher,
+            ComprasUseCase comprasUseCase, ReplenishmentListDTOConverter replenishmentListConverter,
+            com.cernecommerce.core.ports.in.CatalogoListaUseCase catalogoListaUseCase) {
+        this.catalogoListaUseCase = catalogoListaUseCase;
         this.estoqueUseCase = estoqueUseCase;
         this.converter = converter;
         this.warehouseConverter = warehouseConverter;
@@ -187,18 +204,39 @@ public class EstoqueController {
         this.replenishmentListConverter = replenishmentListConverter;
     }
 
+    /** V222 — produtos em teste: abrir/descartar o teste ao marcar e a coluna do teste no catálogo. */
+    private com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProdutoTesteUseCase(com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase) {
+        this.produtoTesteUseCase = produtoTesteUseCase;
+    }
+
     @Operation(summary = "Lista produtos paginados, com busca, filtros e ordenação",
             description = "Todos os filtros são opcionais e combináveis; omitir todos devolve o "
-                    + "catálogo inteiro paginado, como antes. `search` casa por trecho em nome "
-                    + "OU SKU, sem diferenciar maiúsculas. `category` e `brand` são igualdade "
-                    + "exata (também sem diferenciar maiúsculas). A ordenação sempre desempata "
-                    + "por id, para a paginação ser estável.\n\n"
+                    + "catálogo inteiro paginado, como antes. `search` casa por trecho em nome, SKU, "
+                    + "categoria ou marca, sem diferenciar maiúsculas nem acentos. `category` e `brand` "
+                    + "são igualdade exata (sem diferenciar maiúsculas) e aceitam lista separada por "
+                    + "vírgula.\n\n"
                     + "**Arquivados (EST-F054) ficam fora por padrão**, inclusive na busca do PDV. "
-                    + "`archived=true` devolve **só** os arquivados (filtro Excluídos), com os "
-                    + "mesmos filtros e paginação.")
+                    + "`archived=true` devolve **só** os arquivados (filtro Excluídos); `situacao` com "
+                    + "`EXCLUIDO` os traz junto dos outros.\n\n"
+                    + "**Lista do catálogo no servidor** (PROMPT_BACKEND_CATALOGO_LISTA): com qualquer "
+                    + "parâmetro novo (`vendasDe`, `situacao`, `semFoto`, ...), uma ordenação nova "
+                    + "(`PRECO_CUSTO`, `VENDIDOS_PERIODO`, ...) ou lista em `category`/`brand`, cada item "
+                    + "traz também `estoqueAtual`, `vendidosPeriodo`, `vendidosPeriodoAnterior`, "
+                    + "`faturamentoPeriodo`, `ultimaVendaEm`, `coberturaDias`, `lucroUnidade`, "
+                    + "`valorEstoque`, `createdAt`, `updatedAt` e `testProduct`.\n\n"
+                    + "\"Venda\" é o critério dos indicadores: pedido com pagamento confirmado, sem reembolsado "
+                    + "(venda de produto em teste conta, V222); variação conta no pai, kit conta como o kit. A janela "
+                    + "`vendasDe..vendasAte` é em dias comerciais (virada do dia da loja). Ordenação: nulos "
+                    + "no fim nos dois sentidos, desempate por nome. `SALE_PRICE` ordena pelo preço "
+                    + "efetivo (praticado, senão o sugerido pelo markup).")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),
-            @ApiResponse(responseCode = "400", description = "Parâmetro fora da faixa ou valor de enum inválido", content = @Content),
+            @ApiResponse(responseCode = "400", description = "Parâmetro fora da faixa, valor de enum inválido "
+                    + "ou filtro inválido (`INVALID_FILTER`, com o nome do parâmetro na mensagem)",
+                    content = @Content),
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @GetMapping("/products")
@@ -207,8 +245,8 @@ public class EstoqueController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) @Size(max = 100) String search,
-            @RequestParam(required = false) @Size(max = 100) String category,
-            @RequestParam(required = false) @Size(max = 100) String brand,
+            @RequestParam(required = false) @Size(max = 1000) String category,
+            @RequestParam(required = false) @Size(max = 1000) String brand,
             @RequestParam(required = false) Boolean active,
             @RequestParam(required = false) ProductType type,
             @RequestParam(required = false) Boolean kitComponentEligible,
@@ -217,14 +255,82 @@ public class EstoqueController {
             @RequestParam(required = false) Boolean archived,
             @RequestParam(required = false) Boolean visibleInMarketplace,
             @RequestParam(defaultValue = "ID") ProductSortField sort,
-            @RequestParam(defaultValue = "ASC") SortDirection direction) {
+            @RequestParam(defaultValue = "ASC") SortDirection direction,
+            @org.springdoc.core.annotations.ParameterObject
+            com.cernecommerce.adapter.in.dtos.request.CatalogoListaParams catalogo) {
+        boolean listaNoServidor = catalogoListaUseCase != null
+                && ((catalogo != null && catalogo.algumPreenchido()) || !sort.basico()
+                        || temVirgula(category) || temVirgula(brand));
+        if (listaNoServidor) {
+            ProductFilter base = new ProductFilter(search, null, null, active, type, kitComponentEligible, status,
+                    sessionProduct, archived, visibleInMarketplace);
+            com.cernecommerce.core.domain.model.estoque.CatalogoConsulta consulta = CatalogoFiltroParser.parse(
+                    catalogo, base, category, brand);
+            PageResult<com.cernecommerce.core.domain.model.estoque.CatalogoItem> result =
+                    catalogoListaUseCase.listar(consulta, page, size, sort, direction);
+            List<ProductResponseDTO> itens = result.content().stream().map(converter::toResponse).toList();
+            preencherTeste(itens);
+            preencherCaixas(itens, catalogo == null ? null : catalogo.warehouseCode());
+            return ResponseEntity.ok(new PageResult<>(itens,
+                    result.page(), result.size(), result.totalElements(), result.totalPages()));
+        }
         ProductFilter filter = new ProductFilter(search, category, brand, active, type, kitComponentEligible, status,
                 sessionProduct, archived, visibleInMarketplace);
         PageResult<Product> result = estoqueUseCase.listProducts(page, size, filter, sort, direction);
+        java.util.Set<String> emTeste = new java.util.HashSet<>(estoqueUseCase.listTestProductSkus());
         PageResult<ProductResponseDTO> response = new PageResult<>(
-                result.content().stream().map(converter::toResponse).toList(),
+                result.content().stream().map(product -> {
+                    ProductResponseDTO dto = converter.toResponse(product);
+                    dto.setTestProduct(emTeste.contains(product.sku()));
+                    return dto;
+                }).toList(),
                 result.page(), result.size(), result.totalElements(), result.totalPages());
+        preencherCaixas(response.content(), null);
         return ResponseEntity.ok(response);
+    }
+
+    /** V223/V224 — caixas: o interruptor e o resumo do SKU, só nas listas e no detalhe. */
+    private com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCaixaUseCase(com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase) {
+        this.caixaUseCase = caixaUseCase;
+    }
+
+    /**
+     * {@code boxControlled} na base e em cada variação, e {@code boxSummary} nos controlados por caixas: no depósito
+     * pedido ou no padrão (sem padrão configurado, a soma dos depósitos).
+     */
+    private void preencherCaixas(List<ProductResponseDTO> itens, String warehouseCode) {
+        if (caixaUseCase == null || itens == null || itens.isEmpty()) {
+            return;
+        }
+        List<String> skus = new java.util.ArrayList<>();
+        for (ProductResponseDTO i : itens) {
+            skus.add(i.getSku());
+            if (i.getVariants() != null) {
+                i.getVariants().forEach(v -> skus.add(v.getSku()));
+            }
+        }
+        java.util.Set<String> controlados = caixaUseCase.controladosPorCaixa(skus);
+        Map<String, com.cernecommerce.core.domain.model.estoque.caixa.BoxSummary> resumos = controlados.isEmpty()
+                ? Map.of() : caixaUseCase.resumos(controlados, warehouseCode);
+        for (ProductResponseDTO i : itens) {
+            i.setBoxControlled(controlados.contains(i.getSku()));
+            i.setBoxSummary(com.cernecommerce.adapter.in.dtos.response.StockBoxResponses.Summary.from(
+                    resumos.get(i.getSku())));
+            if (i.getVariants() != null) {
+                i.getVariants().forEach(v -> {
+                    v.setBoxControlled(controlados.contains(v.getSku()));
+                    v.setBoxSummary(com.cernecommerce.adapter.in.dtos.response.StockBoxResponses.Summary.from(
+                            resumos.get(v.getSku())));
+                });
+            }
+        }
+    }
+
+    private static boolean temVirgula(String v) {
+        return v != null && v.indexOf(',') >= 0;
     }
 
     @Operation(summary = "Resumo pré-calculado do catálogo de estoque",
@@ -269,15 +375,15 @@ public class EstoqueController {
         Product product = estoqueUseCase.findProductBySku(sku);
         ProductResponseDTO dto = converter.toResponse(product);
         dto.setTestProduct(estoqueUseCase.isTestProduct(product.sku()));
+        preencherCaixas(List.of(dto), null);
         return ResponseEntity.ok(dto);
     }
 
-    @Operation(summary = "Marca ou desmarca o produto como Produto teste (V219)",
-            description = "Pedido com qualquer item de Produto teste é **venda de teste** e sai de todos os "
-                    + "números de Indicadores e do Dashboard (faturamento, vendas, ticket, meta, rankings). "
-                    + "Calculado na consulta: vale também para o passado, e desmarcar devolve. O pedido continua "
-                    + "na lista de pedidos e no caixa. Só o SKU pai. Mudança real gera "
-                    + "`PRODUCT_TEST_FLAG_CHANGED`.")
+    @Operation(summary = "Marca ou desmarca o produto como Produto em teste (V219, V222)",
+            description = "Produto em teste = em avaliação de compra: a loja comprou pouco para ver se vende. "
+                    + "As vendas são reais e entram em todos os indicadores. Marcar abre o teste "
+                    + "(`GET /estoque/products/{sku}/teste`); desmarcar sem decisão descarta o teste aberto. "
+                    + "Só o SKU pai. Mudança real gera `PRODUCT_TEST_FLAG_CHANGED`.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),
             @ApiResponse(responseCode = "404", description = "SKU (pai) não encontrado", content = @Content),
@@ -292,7 +398,7 @@ public class EstoqueController {
         return ResponseEntity.ok(new TestProductResponse(sku, request.testProduct()));
     }
 
-    @Operation(summary = "SKUs marcados como Produto teste (V219)")
+    @Operation(summary = "SKUs marcados como Produto em teste (V219/V222)")
     @GetMapping("/products/produto-teste")
     @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
     public ResponseEntity<List<String>> listTestProducts() {
@@ -305,9 +411,31 @@ public class EstoqueController {
     public record TestProductResponse(String sku, boolean testProduct) {
     }
 
-    /** Grava a flag e audita só quando ela muda de fato. */
+    /** Coluna "Teste: dia 12/30 · 60%" da lista do catálogo, só nos itens em teste. */
+    private void preencherTeste(List<ProductResponseDTO> itens) {
+        if (produtoTesteUseCase == null) {
+            return;
+        }
+        List<String> emTeste = itens.stream().filter(i -> Boolean.TRUE.equals(i.getTestProduct()))
+                .map(ProductResponseDTO::getSku).toList();
+        if (emTeste.isEmpty()) {
+            return;
+        }
+        Map<String, com.cernecommerce.core.domain.model.estoque.teste.TesteVisoes.Catalogo> testes =
+                produtoTesteUseCase.resumoCatalogo(emTeste);
+        itens.forEach(i -> {
+            var t = testes.get(i.getSku());
+            if (t != null) {
+                i.setTeste(new ProductResponseDTO.TesteCatalogo(t.diaAtual(), t.prazoDias(), t.percentVendido()));
+            }
+        });
+    }
+
+    /** Grava a flag (abrindo ou descartando o teste, V222) e audita só quando ela muda de fato. */
     private void aplicarProdutoTeste(String sku, boolean testProduct, Authentication authentication) {
-        boolean anterior = estoqueUseCase.setTestProduct(sku, testProduct);
+        boolean anterior = produtoTesteUseCase != null
+                ? produtoTesteUseCase.marcar(sku, testProduct, authentication.getName())
+                : estoqueUseCase.setTestProduct(sku, testProduct);
         if (anterior != testProduct) {
             publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_TEST_FLAG_CHANGED, authentication.getName(),
                     Map.of("sku", sku, "testProduct", testProduct)));
@@ -1209,25 +1337,46 @@ public class EstoqueController {
         // Só usa a sobrecarga com lote/custo quando o request de fato traz algum desses campos —
         // mantém o caminho simples (a maioria dos SKUs) idêntico ao de antes do EST-F008/EST-F007.
         StockBalance updated;
+        List<com.cernecommerce.core.domain.model.estoque.caixa.StockBox> caixasCriadas = null;
+        if (request.getBoxComposition() != null
+                && movementConverter.toType(request.getType()) != MovementType.ENTRADA) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BoxCompositionMismatchException(
+                    "boxComposition só vale na ENTRADA");
+        }
         // V181 — movimentação lançada à mão na tela de estoque: origem MANUAL.
         try (var origem = com.cernecommerce.core.domain.model.estoque.StockMovementOriginContext.open(
                 com.cernecommerce.core.domain.model.estoque.StockMovementOrigin.manual())) {
-            updated = request.getLotCode() == null && request.getExpiryDate() == null
-                    && request.getUnitCost() == null
-                    ? estoqueUseCase.adjustStock(request.getSku(), request.getWarehouseCode(),
-                            movementConverter.toType(request.getType()), request.getQuantity(), request.getReason(),
-                            authentication.getName())
-                    : estoqueUseCase.adjustStock(request.getSku(), request.getWarehouseCode(),
-                            movementConverter.toType(request.getType()), request.getQuantity(), request.getReason(),
-                            authentication.getName(), request.getLotCode(), request.getExpiryDate(),
-                            request.getUnitCost());
+            if (request.getBoxComposition() != null) {
+                // V224 — ENTRADA com caixas: as caixas fechadas nascem junto, para as etiquetas.
+                var entrada = estoqueUseCase.adjustStockWithBoxes(request.getSku(), request.getWarehouseCode(),
+                        request.getQuantity(), request.getBoxComposition().toDomain(), request.getReason(),
+                        authentication.getName(), request.getUnitCost(), null);
+                updated = entrada.balance();
+                caixasCriadas = entrada.boxesCreated();
+            } else {
+                updated = request.getLotCode() == null && request.getExpiryDate() == null
+                        && request.getUnitCost() == null
+                        ? estoqueUseCase.adjustStock(request.getSku(), request.getWarehouseCode(),
+                                movementConverter.toType(request.getType()), request.getQuantity(),
+                                request.getReason(), authentication.getName())
+                        : estoqueUseCase.adjustStock(request.getSku(), request.getWarehouseCode(),
+                                movementConverter.toType(request.getType()), request.getQuantity(),
+                                request.getReason(), authentication.getName(), request.getLotCode(),
+                                request.getExpiryDate(), request.getUnitCost());
+            }
         }
         publisher.publishEvent(AuditEvent.of(EventType.STOCK_MOVEMENT_REGISTERED, authentication.getName(),
                 Map.of("sku", request.getSku(), "warehouseCode", request.getWarehouseCode(),
                         "type", request.getType(), "quantity", request.getQuantity())));
+        StockBalanceResponseDTO body = warehouseConverter.toResponse(updated, request.getWarehouseCode(),
+                resolveUnit(request.getSku()));
+        if (caixasCriadas != null) {
+            body.setBoxesCreated(caixasCriadas.stream()
+                    .map(com.cernecommerce.adapter.in.dtos.response.StockBoxResponses.Created::from).toList());
+        }
         return ResponseEntity.created(URI.create("/estoque/stock-balance?sku=" + request.getSku()
                         + "&warehouseCode=" + request.getWarehouseCode()))
-                .body(warehouseConverter.toResponse(updated, request.getWarehouseCode(), resolveUnit(request.getSku())));
+                .body(body);
     }
 
     @Operation(summary = "Curva ABC e giro do consumo de um período (EST-F011)",
@@ -2247,18 +2396,31 @@ public class EstoqueController {
     // na requisição ou relido do balanço, porque o domínio guarda só o warehouseId.
     // ------------------------------------------------------------------------------------
 
-    @Operation(summary = "Abre um balanço de inventário para um depósito",
-            description = "Só pode haver um balanço aberto por depósito.")
+    @Operation(summary = "Abre uma contagem (cega) ou um balanço de inventário para um depósito",
+            description = "`blind: true` (V225, front novo, `ESTOQUE_PRODUCT_READ`): contagem cega com `scope` "
+                    + "(`categories`, `brands`, `onlyLastDiff`) e `split`; tira a foto e cria um item por SKU. 409 "
+                    + "`STOCK_COUNT_SCOPE_OVERLAP` (`countId`, `displayNumber`) quando outra aberta/em revisão cobre "
+                    + "algum SKU; 400 `STOCK_COUNT_EMPTY_SCOPE`. A resposta não traz itens. Sem `blind`: o balanço "
+                    + "antigo, que exige `ESTOQUE_STOCK_MANAGE` e só pode haver um aberto por depósito.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Aberto", content = @Content(schema = @Schema(implementation = StockCountResponseDTO.class))),
+            @ApiResponse(responseCode = "400", description = "STOCK_COUNT_EMPTY_SCOPE", content = @Content),
             @ApiResponse(responseCode = "404", description = "Depósito não encontrado", content = @Content),
-            @ApiResponse(responseCode = "409", description = "Já existe balanço aberto para o depósito", content = @Content),
+            @ApiResponse(responseCode = "409", description = "Balanço aberto no depósito, ou STOCK_COUNT_SCOPE_OVERLAP", content = @Content),
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @PostMapping("/stock-counts")
-    @PreAuthorize("hasAuthority('ESTOQUE_STOCK_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('ESTOQUE_PRODUCT_READ', 'ESTOQUE_STOCK_MANAGE')")
     public ResponseEntity<StockCountResponseDTO> openStockCount(
             @Valid @RequestBody StockCountRequest request, Authentication authentication) {
+        if (Boolean.TRUE.equals(request.getBlind())) {
+            var cega = contagemCega().iniciar(request.getWarehouseCode(),
+                    request.getScope() == null ? null : request.getScope().toDomain(),
+                    Boolean.TRUE.equals(request.getSplit()), authentication.getName());
+            return ResponseEntity.created(URI.create("/estoque/stock-counts/" + cega.id()))
+                    .body(stockCountConverter.doCabecalho(cega, request.getWarehouseCode()));
+        }
+        exigirGerenteDeEstoque(authentication);
         StockCount opened = estoqueUseCase.openStockCount(request.getWarehouseCode(), authentication.getName());
         publisher.publishEvent(AuditEvent.of(EventType.STOCK_COUNT_OPENED, authentication.getName(),
                 Map.of("stockCountId", opened.id(), "warehouseCode", request.getWarehouseCode())));
@@ -2312,9 +2474,21 @@ public class EstoqueController {
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @PostMapping("/stock-counts/{id}/cancel")
-    @PreAuthorize("hasAuthority('ESTOQUE_STOCK_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('ESTOQUE_PRODUCT_READ', 'ESTOQUE_STOCK_MANAGE')")
     public ResponseEntity<StockCountResponseDTO> cancelStockCount(@PathVariable Long id,
             Authentication authentication) {
+        // V225 — a contagem cega cancela quem iniciou ou o gerente; o balanço antigo, só o gerente.
+        var cega = contagemCegaUseCase == null ? java.util.Optional.<
+                com.cernecommerce.core.domain.model.estoque.contagem.ContagemCega>empty()
+                : contagemCegaUseCase.cabecalho(id).filter(
+                        com.cernecommerce.core.domain.model.estoque.contagem.ContagemCega::blind);
+        if (cega.isPresent()) {
+            var cancelada = contagemCegaUseCase.cancelar(id, authentication.getName(),
+                    gerenteDeEstoque(authentication));
+            return ResponseEntity.ok(stockCountConverter.doCabecalho(cancelada,
+                    estoqueUseCase.getWarehouse(cancelada.warehouseId()).code()));
+        }
+        exigirGerenteDeEstoque(authentication);
         StockCount cancelled = estoqueUseCase.cancelStockCount(id);
         publisher.publishEvent(AuditEvent.of(EventType.STOCK_COUNT_CANCELLED, authentication.getName(),
                 Map.of("stockCountId", id)));
@@ -2328,10 +2502,12 @@ public class EstoqueController {
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @GetMapping("/stock-counts/{id}")
-    @PreAuthorize("hasAuthority('ESTOQUE_STOCK_MANAGE')")
-    public ResponseEntity<StockCountResponseDTO> getStockCount(@PathVariable Long id) {
+    @PreAuthorize("hasAnyAuthority('ESTOQUE_PRODUCT_READ', 'ESTOQUE_STOCK_MANAGE')")
+    public ResponseEntity<StockCountResponseDTO> getStockCount(@PathVariable Long id,
+            Authentication authentication) {
         StockCount count = estoqueUseCase.getStockCount(id);
-        return ResponseEntity.ok(stockCountConverter.toResponse(count, warehouseCodeOf(count)));
+        StockCountResponseDTO dto = stockCountConverter.toResponse(count, warehouseCodeOf(count));
+        return ResponseEntity.ok(paraQuemPede(List.of(dto), authentication).get(0));
     }
 
     @Operation(summary = "Lista os balanços de um depósito, mais recentes primeiro")
@@ -2341,16 +2517,63 @@ public class EstoqueController {
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
     @GetMapping("/stock-counts")
-    @PreAuthorize("hasAuthority('ESTOQUE_STOCK_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('ESTOQUE_PRODUCT_READ', 'ESTOQUE_STOCK_MANAGE')")
     public ResponseEntity<PageResult<StockCountResponseDTO>> listStockCounts(
             @RequestParam @NotBlank @Size(min = 2, max = 50) String warehouseCode,
+            @RequestParam(required = false) com.cernecommerce.core.domain.model.estoque.StockCountStatus status,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        PageResult<StockCount> result = estoqueUseCase.listStockCounts(warehouseCode, page, size);
-        PageResult<StockCountResponseDTO> response = new PageResult<>(
-                result.content().stream().map(c -> stockCountConverter.toResponse(c, warehouseCode)).toList(),
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            Authentication authentication) {
+        PageResult<StockCount> result = estoqueUseCase.listStockCounts(warehouseCode, status, page, size);
+        List<StockCountResponseDTO> itens = result.content().stream()
+                .map(c -> stockCountConverter.toResponse(c, warehouseCode)).toList();
+        PageResult<StockCountResponseDTO> response = new PageResult<>(paraQuemPede(itens, authentication),
                 result.page(), result.size(), result.totalElements(), result.totalPages());
         return ResponseEntity.ok(response);
+    }
+
+    // ── V225 contagem cega ────────────────────────────────────────────────────────────────────
+
+    private com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setContagemCegaUseCase(com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase) {
+        this.contagemCegaUseCase = contagemCegaUseCase;
+    }
+
+    private com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCega() {
+        if (contagemCegaUseCase == null) {
+            throw new IllegalStateException("Contagem cega indisponível");
+        }
+        return contagemCegaUseCase;
+    }
+
+    private static boolean gerenteDeEstoque(Authentication authentication) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ESTOQUE_STOCK_MANAGE".equals(a.getAuthority()));
+    }
+
+    private static void exigirGerenteDeEstoque(Authentication authentication) {
+        if (!gerenteDeEstoque(authentication)) {
+            throw new org.springframework.security.access.AccessDeniedException("Exige ESTOQUE_STOCK_MANAGE");
+        }
+    }
+
+    /**
+     * Cabeçalho da V225 em cada contagem e, para quem não é gerente de estoque, nenhum item: quem conta nunca vê
+     * esperado nem diferença (QA 5).
+     */
+    private List<StockCountResponseDTO> paraQuemPede(List<StockCountResponseDTO> dtos,
+            Authentication authentication) {
+        if (contagemCegaUseCase != null && !dtos.isEmpty()) {
+            var cabecalhos = contagemCegaUseCase.cabecalhos(dtos.stream().map(StockCountResponseDTO::getId)
+                    .toList());
+            dtos.forEach(d -> stockCountConverter.comCabecalho(d, cabecalhos.get(d.getId())));
+        }
+        if (!gerenteDeEstoque(authentication)) {
+            dtos.forEach(d -> d.setItems(null));
+        }
+        return dtos;
     }
 
     /**

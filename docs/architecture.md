@@ -259,7 +259,7 @@ com.cernecommerce
 | `core_service_may_only_use_spring_transaction` | `core.service` | Spring não-transacional no core |
 | `adapter_dtos_must_not_enter_core_service` | `core.service` | DTOs HTTP vazando para use cases |
 | `adapter_must_not_access_core_service_directly` | `adapter` | Uso direto de implementação em vez da interface |
-| `services_must_only_implement_use_case_ports` | `core.service` | Service implementando interface que não é um port |
+| `services_must_only_implement_use_case_ports` | `core.service` (só classes de topo) | Service implementando interface que não é um port. Tipos aninhados, como o `private record Calculo` de `ProdutoTesteService`, ficam fora |
 | `infra_notification_must_not_depend_on_adapter_in_dtos` | `infra.notification` | Listener de infra importando DTOs de resposta HTTP |
 | `adapter_in_controllers_must_not_depend_on_infra_notification` | `adapter.in.controller` | Controller acessando componentes de infra de notificação diretamente |
 
@@ -375,3 +375,30 @@ ajustes ainda pendente; o ganho é que o fechamento assinado continua sendo o qu
 `ClosedComanda(comanda, closedBy, cancelReason)`, sem entrar no record `Comanda`, que tem dezenas de
 pontos de construção e nenhum uso para eles. São gravados por `ComandaRepository.recordClosing` na
 entidade gerenciada — um `UPDATE` em lote deixaria a cópia já carregada na transação desatualizada.
+
+### Contagem cega ao lado do balanço antigo (EST-F064)
+
+A contagem cega reaproveita `stock_count`/`stock_count_item`, mas não o record `StockCount`: tem seu próprio
+cabeçalho (`ContagemCega`), item (`ItemContagem`), port de saída (`ContagemCegaRepository`) e use case
+(`ContagemCegaUseCase`/`ContagemCegaService`). O motivo é o save do balanço antigo, que reconstrói a entity do
+record e apagaria as colunas e os itens novos; por isso as colunas novas são só leitura no JPA, escritas por JDBC, e
+o `EstoqueService` recusa operar numa contagem cega (`BlindStockCountException` com o código da rota certa). A regra
+de "quem conta não vê o esperado" fica no adapter de entrada: o core não conhece Spring Security, então o
+`EstoqueController` decide pela authority `ESTOQUE_STOCK_MANAGE` se o `GET` leva `items`, e as respostas de
+`ContagemCegaController` simplesmente não têm esses campos. O "é gerente?" do cancelamento chega ao core como
+`boolean`, e a recusa é exceção de domínio (403).
+
+Na aprovação (fatia C) o `ContagemCegaService` não grava `stock_movement` nem mexe em saldo direto: chama
+`EstoqueUseCase.adjustStock` dentro de `StockMovementOriginContext.open(STOCK_COUNT, countId)`, de modo que o ajuste
+passa pelo mesmo caminho de toda movimentação (consumo de caixas, auditoria, listeners) e sai com a origem da contagem.
+É o único use case de entrada que o service usa, injetado pelo `CoreBeanConfig`. As caixas perdidas ou criadas pela
+contagem são gravadas pelo port `StockBoxRepository`, na ordem que deixa as soltas certas: perder antes da `SAIDA`,
+criar depois da `ENTRADA`. A diferença é calculada uma vez, no domínio (`DiferencaItem`), e usada tanto pela revisão
+quanto pela aprovação, para o número que o gerente vê ser o que vai para o estoque.
+
+As perdas (fatia D) ficam num use case próprio (`PerdasUseCase`/`PerdasService`, port `PerdasRepository`), só de leitura:
+o banco devolve itens, preços e sessões, e o cálculo é domínio puro (`Perdas.apurar`). O valor em R$ sai de
+`DiferencaItem.emReais`, o mesmo da revisão e do dashboard. O `DashboardService` consulta
+`ContagemCegaUseCase.aguardandoAprovacao()` e recebe "é gerente de estoque?" como `boolean` do controller, pelo mesmo
+motivo do cancelamento. CSV e PDF são montados no adapter de entrada (`ContagemCsvConverter`, `ContagemPdfConverter`) a
+partir da revisão; o PDF usa **OpenPDF** (`com.github.librepdf:openpdf`), que o core não conhece.

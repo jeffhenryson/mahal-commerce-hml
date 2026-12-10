@@ -2,6 +2,7 @@ package com.cernecommerce.core.service;
 
 import com.cernecommerce.core.domain.model.dashboard.Atencao;
 import com.cernecommerce.core.domain.model.estoque.ReorderAlertCounts;
+import com.cernecommerce.core.ports.in.ContagemCegaUseCase;
 import com.cernecommerce.core.ports.out.dashboard.DashboardRepository;
 import com.cernecommerce.core.ports.out.estoque.ReorderPointRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -31,6 +33,8 @@ class DashboardServiceTest {
 
     @Mock DashboardRepository repository;
     @Mock ReorderPointRepository reorderPointRepository;
+
+    @Mock ContagemCegaUseCase contagens;
 
     DashboardService service;
 
@@ -48,7 +52,7 @@ class DashboardServiceTest {
         when(repository.mesasAbertasAntesDe(any())).thenReturn(new Atencao.MesasAbertas(0, null, null));
         when(repository.carrinhosComItensDesde(any())).thenReturn(new Atencao.Carrinhos(0, null));
 
-        assertThat(service.atencao()).isEmpty();
+        assertThat(service.atencao(false)).isEmpty();
     }
 
     @Test
@@ -66,7 +70,7 @@ class DashboardServiceTest {
         when(repository.carrinhosComItensDesde(AGORA.minusSeconds(24 * 3600)))
                 .thenReturn(new Atencao.Carrinhos(1, AGORA.minusSeconds(40 * 60)));
 
-        List<Atencao.Item> itens = service.atencao();
+        List<Atencao.Item> itens = service.atencao(false);
 
         assertThat(itens).extracting(Atencao.Item::tipo, Atencao.Item::titulo, Atencao.Item::link)
                 .containsExactly(
@@ -92,5 +96,46 @@ class DashboardServiceTest {
         assertThat(service.atividade(500)).isEmpty();
 
         verify(repository).vendasRecentes(AGORA.minusSeconds(48 * 3600), 200);
+    }
+
+    private DashboardService comContagens() {
+        when(reorderPointRepository.countAlerts()).thenReturn(ReorderAlertCounts.ZERO);
+        when(repository.marcadosVencidos(any())).thenReturn(new Atencao.MarcadosVencidos(0, BigDecimal.ZERO));
+        when(repository.caixasAbertosAntesDe(any())).thenReturn(List.of());
+        when(repository.pedidosAppPendentesAntesDe(any())).thenReturn(new Atencao.PedidosParados(0, null));
+        when(repository.mesasAbertasAntesDe(any())).thenReturn(new Atencao.MesasAbertas(0, null, null));
+        when(repository.carrinhosComItensDesde(any())).thenReturn(new Atencao.Carrinhos(0, null));
+        return new DashboardService(repository, reorderPointRepository, null, contagens,
+                Clock.fixed(AGORA, ZoneOffset.UTC));
+    }
+
+    private static ContagemCegaUseCase.AguardandoAprovacao contagem(long id, int numero, int diferencas, String custo,
+            int caixasFaltando) {
+        return new ContagemCegaUseCase.AguardandoAprovacao(id, numero, new ContagemCegaUseCase.Totais(200, diferencas,
+                new BigDecimal(custo), BigDecimal.ZERO, caixasFaltando));
+    }
+
+    @Test
+    void contagemAguardando_perigoComCaixaFaltando_senaoAlerta() {
+        DashboardService comContagens = comContagens();
+        when(contagens.aguardandoAprovacao()).thenReturn(List.of(contagem(30L, 11, 0, "0.00", 0),
+                contagem(31L, 12, 7, "-184.30", 1)));
+
+        List<Atencao.Item> itens = comContagens.atencao(true);
+
+        assertThat(itens).extracting(Atencao.Item::nivel, Atencao.Item::titulo, Atencao.Item::detalhe,
+                        Atencao.Item::link)
+                .containsExactly(
+                        tuple(Atencao.Nivel.PERIGO, "Contagem #12 aguardando aprovação",
+                                "7 diferenças · −R$ 184,30 (custo)", "/app/estoque/contagem?id=31"),
+                        tuple(Atencao.Nivel.ALERTA, "Contagem #11 aguardando aprovação", "Sem diferenças",
+                                "/app/estoque/contagem?id=30"));
+        assertThat(itens).allSatisfy(i -> assertThat(i.tipo()).isEqualTo(Atencao.Tipo.CONTAGEM_REVISAO));
+    }
+
+    @Test
+    void contagemAguardando_quemNaoGerenciaEstoqueNaoVe() {
+        assertThat(comContagens().atencao(false)).isEmpty();
+        verifyNoInteractions(contagens);
     }
 }

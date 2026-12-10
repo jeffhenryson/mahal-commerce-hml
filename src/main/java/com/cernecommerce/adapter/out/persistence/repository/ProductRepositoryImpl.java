@@ -287,6 +287,17 @@ public class ProductRepositoryImpl implements ProductRepository {
 
     @Override
     @Transactional(readOnly = true)
+    public List<Product> findAllByIdsOrdered(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ProductEntity> byId = productJpaRepository.findAllByIdsWithVariants(ids).stream()
+                .collect(Collectors.toMap(ProductEntity::getId, e -> e));
+        return ids.stream().map(byId::get).filter(Objects::nonNull).map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public boolean existsBySku(String sku) {
         return productJpaRepository.existsBySkuOrVariantSku(sku);
     }
@@ -455,6 +466,8 @@ public class ProductRepositoryImpl implements ProductRepository {
             case ID -> "id";
             case NAME -> "name";
             case SALE_PRICE -> "salePrice";
+            default -> throw new IllegalArgumentException(
+                    "ordenação " + sortField + " só existe na consulta do catálogo (CatalogoListaQuery)");
         };
         Sort sort = Sort.by(jpaDirection, property);
         return sortField == ProductSortField.ID ? sort : sort.and(Sort.by(Sort.Direction.ASC, "id"));

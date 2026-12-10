@@ -127,7 +127,10 @@ public class NfeImportService implements NfeImportUseCase {
         // V182 — "2 CX" com fator 12 entra como 24 unidades, e o custo vai por unidade de estoque.
         List<GoodsReceiptItem> items = resolvedLines.stream()
                 .map(line -> new GoodsReceiptItem(line.matchedSku(), line.stockQuantity(), line.lotCode(),
-                        line.expiryDate(), line.stockUnitCost()))
+                        line.expiryDate(), line.stockUnitCost(),
+                        // V224 — caixas da linha, quando o operador mandou (SKU controlado por caixas).
+                        overridesByItem.containsKey(line.itemNumber())
+                                ? overridesByItem.get(line.itemNumber()).boxComposition() : null))
                 .toList();
 
         GoodsReceipt receipt = comprasUseCase.receiveGoods(withResolvedLines.supplierId(),

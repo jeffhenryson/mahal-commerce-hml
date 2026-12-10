@@ -126,4 +126,30 @@ class TransactionAfterCommitExecutorTest {
         assertThat(flushed.get(1)).as("a segunda transação não pode reenviar o item da primeira")
                 .containsExactly("segunda");
     }
+
+    @Test
+    void transacaoNovaAbertaNoPosCommit_despachaDepoisDoCommitDela() {
+        // O gancho dos produtos em teste roda no pós-commit da venda e abre uma transação nova (REQUIRES_NEW):
+        // o Spring suspende as sincronizações de fora e começa uma lista nova para a de dentro.
+        TransactionSynchronizationManager.initSynchronization();
+        List<List<String>> deDentro = new ArrayList<>();
+        List<List<String>> deFora = new ArrayList<>();
+
+        executor.accumulate("fora", "venda", itens -> {
+            deFora.add(itens);
+            List<TransactionSynchronization> suspensas = List.copyOf(TransactionSynchronizationManager.getSynchronizations());
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.initSynchronization();
+
+            executor.accumulate("dentro", "aviso", deDentro::add);
+            simulateCommit();
+
+            TransactionSynchronizationManager.initSynchronization();
+            suspensas.forEach(TransactionSynchronizationManager::registerSynchronization);
+        });
+        simulateCommit();
+
+        assertThat(deFora).containsExactly(List.of("venda"));
+        assertThat(deDentro).as("o item da transação de dentro não pode se perder").containsExactly(List.of("aviso"));
+    }
 }

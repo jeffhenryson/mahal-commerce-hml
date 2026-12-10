@@ -465,6 +465,79 @@ segunda lata aberta do mesmo par.
 
 ---
 
+### StockBoxEntity — tabela `stock_box` (V224, EST-F063)
+
+| Coluna | Tipo | Constraint |
+|--------|------|-----------|
+| id | BIGSERIAL | PK |
+| sku | VARCHAR(50) | NOT NULL — sem FK, como `stock_balance` (pode ser SKU de variação) |
+| warehouse_id | BIGINT | NOT NULL, FK → `warehouse (id)` |
+| code | VARCHAR(20) | `ux_stock_box_code` UNIQUE — `CX-%04d` do id, gravado logo depois do insert (nullable só por isso) |
+| initial_units / remaining_units | INT | `CHECK initial_units > 0 AND remaining_units BETWEEN 0 AND initial_units` |
+| status | VARCHAR(10) | `FECHADA`/`ABERTA`/`VAZIA`/`PERDIDA`; FECHADA exige cheia, VAZIA exige zero |
+| entry_movement_id, goods_receipt_id, stock_count_id | BIGINT | origem da caixa (a `ENTRADA`, o recebimento; a contagem nas próximas fatias) |
+| received_at | TIMESTAMPTZ | NOT NULL — ordem de abertura (a mais antiga primeiro) |
+| opened_at, opened_by, open_reason | | `open_reason` `VENDA`/`MANUAL`/`CONTAGEM` |
+| open_order_id, open_movement_id | BIGINT | o pedido que abriu; na venda do PDV o pedido chega depois, por `open_movement_id` (`assignOrder`) |
+| emptied_at, lost_at, lost_count_id, close_reason | | `close_reason = CONTROLE_DESLIGADO` quando o interruptor desliga |
+| version | BIGINT | `@Version` |
+
+Índices: `ix_stock_box_sku_wh_status (sku, warehouse_id, status, received_at)` e parciais em `open_order_id`,
+`open_movement_id`, `goods_receipt_id`, `entry_movement_id`.
+
+**Soltas não são guardadas:** `soltas = saldo − Σ restante(ABERTA) − Σ inicial(FECHADA)`. Um movimento que não conhece
+caixas (devolução, transferência) não quebra a soma. A escrita em caixa é na mesma transação do movimento.
+`product.box_controlled`/`product_variant.box_controlled` (V223) são colunas só leitura nas entities
+(`insertable = false, updatable = false`), escritas por UPDATE nativa em `StockBoxRepositoryImpl.setBoxControlled`
+— o save do produto nunca zera o interruptor. `StockBoxRepositoryImpl` usa JPA para as caixas e `JdbcTemplate` para
+`assignOrder` (sem subir a versão), `lastComposition`, `lastSaleAt`, `balances` e a flag.
+
+### Contagem cega — `stock_count`, `stock_count_item` e `stock_count_snapshot` (V225–V228, EST-F064)
+
+`stock_count` ganha `blind`, `scope`/`assignments` (JSON em `TEXT`, Jackson), `snapshot_at`, `split`, `paused_at`,
+`submitted_at`, `approved_by`/`approved_at` e `display_number` (`ux_stock_count_display_number`; `MAX + 1` gravado logo
+depois do insert, como o código da caixa). `stock_count_item.counted_quantity` vira anulável (item pendente) e ganha
+`kind`, `category_id`, `sort_key`, os valores contados (`counted_closed_boxes`, `counted_loose`, `counted_packaging`,
+`scanned_box_codes`, `not_found`), quem e quando (`counted_by`, `counted_at`), a recontagem (`recounted`,
+`first_attempt`), o esperado no momento (`expected_at_count`, `expected_closed_at_count`, `expected_loose_at_count`),
+`skipped`, `assigned_to` e as colunas da revisão (`reason`, `reason_text`, `decision`, `decided_by`, `decided_at`,
+`recount_requested_for`), escritas pela aprovação da fatia C.
+
+**V228 (fatia C):** `stock_count_item.packaging_levels` (JSON `{skus, fatores}` por nível do modelo de cigarro, gravado
+ao abrir) e `expected_packaging` (esperado por nível no momento da contagem; o contado por nível já ia em
+`counted_packaging`), mais o CHECK `ck_stock_count_item_reason` com os sete motivos (`SUMICO`, `QUEBRA`,
+`VENDA_NAO_REGISTRADA`, `ERRO_ENTRADA`, `CONSUMO_INTERNO`, `ERRO_CONTAGEM`, `OUTRO`). Na aprovação o adapter também
+preenche as colunas antigas `expected_quantity`/`difference` (lidas pelo filtro `onlyLastDiff`). A aprovação trava o
+cabeçalho com `SELECT … FOR UPDATE` (`travar`) antes de ler os itens. A sobreposição de escopo passou a olhar a foto
+(`stock_count_snapshot`), porque um item de cigarro cobre vários SKUs. Leituras novas: preços da foto, saídas de venda
+desde a foto (`origin_type` `ORDER`/`COMANDA`/`RESERVATION`), e os movimentos do item (`stock_movement` com `LEFT JOIN
+sales_order` para o número do pedido, mais aberturas e perdas de `stock_box`).
+
+**Fatia D (sem migração):** `PerdasRepositoryImpl` lê `stock_count_item` com `decision = 'APROVADO'`, `difference < 0` e
+`reason <> 'ERRO_CONTAGEM'` no período de `decided_at`, os preços da foto e as caixas de `stock_box` com `lost_count_id`.
+Tudo por JDBC, menos as sessões de caixa (`cash_register_session`), lidas por JPQL: `opened_at` é `TIMESTAMP` sem fuso
+gravado pelo Hibernate, e lê-lo por outro caminho poderia deslocar a sessão de turno. A contagem anterior de um SKU usa
+`counted_at` ou, no balanço antigo, `closed_at`.
+
+| `stock_count_snapshot` | Tipo | Constraint |
+|--------|------|-----------|
+| id | BIGSERIAL | PK |
+| count_id | BIGINT | NOT NULL, FK → `stock_count (id)` ON DELETE CASCADE |
+| sku | VARCHAR(50) | NOT NULL; `UNIQUE (count_id, sku)` |
+| quantity | NUMERIC(14,3) | NOT NULL — saldo no `POST` |
+| closed_boxes, closed_units, open_units, loose_units | INT / NUMERIC | resumo das caixas no `POST` (SKU com caixas) |
+| packaging | TEXT | reservada para o cigarro por modelo; hoje não é preenchida (a revisão usa o esperado no momento da contagem) |
+| unit_cost, sale_price | NUMERIC(14,2) | base de valor da revisão |
+| category_id, brand_id, sort_key | | ordem e agrupamento |
+
+**Por que JDBC e colunas só leitura:** `StockCountRepositoryImpl.save` reconstrói a entity a partir do record e faz
+merge com `orphanRemoval` nos itens. As colunas novas estão mapeadas em `StockCountEntity`/`StockCountItemEntity` com
+`insertable = false, updatable = false` (e `@ColumnDefault` nos booleanos NOT NULL, para o H2 de `dev` criar o
+schema) e são escritas só por `ContagemCegaRepositoryImpl` (`NamedParameterJdbcTemplate`, SQL de texto fixo). O fluxo
+antigo (`close`, `POST /items`, `cancel` do `EstoqueService`) recusa contagem cega (`isBlind`), e `toDomain` ignora
+itens sem `counted_quantity`. Com várias contagens abertas por depósito, `findOpenByWarehouseId` passou a
+`findFirstByWarehouseIdAndStatusOrderByIdAsc`; a lista com `?status=` usa `findIdsByWarehouseIdAndStatus` (ID-first).
+
 ### OrderPaymentCorrectionEntity — tabela `order_payment_correction` (V136, PDV-F030)
 
 Correção da forma de pagamento de um pedido: quem, quando, por quê e em que caixa. Nada é apagado —
@@ -870,6 +943,7 @@ Um único `JOIN FETCH` traz usuários, roles e permissões em uma só query. O `
 | `ComandaRepositoryImpl.findOpen()` | `findOpenIds()` → `findAllByIdsWithItems()` (JOIN FETCH em `items`) — PDV-C009 |
 | `ComandaRepositoryImpl.moveOpenItems()` | `UPDATE` de `comanda_item.comanda_id` (PDV-F016) — **não** passa pelo `save` do agregado. Reatribuir a FK preserva os ids das linhas; movê-las dentro do agregado destino criaria ids novos e quebraria `linked_item_id`, que é FK auto-referente (V114) |
 | `StockCountRepositoryImpl.findByWarehouseId()` | `findIdsByWarehouseId()` → `findAllByIdsWithItems()` |
+| `StockCountRepositoryImpl.findByWarehouseIdAndStatus()` (EST-F064) | `findIdsByWarehouseIdAndStatus()` → `findAllByIdsWithItems()` |
 | `ComandaRepositoryImpl.findHistory()` | página por `Specification` (`closedAt desc, id desc`), sem tocar em `items` → `findAllByIdsWithItems()` — PDV-F029. Specification e não JPQL com `:from IS NULL`: `Instant` nulo como parâmetro vira `bytea` no Postgres |
 | `OrderRepositoryImpl.findByComandaIds()` | `findIdsByComandaIdIn()` → `findAllByIdsWithItems()` — os pedidos MESA de uma página de comandas numa consulta (PDV-F029) |
 
@@ -918,6 +992,7 @@ Todos usam **ShedLock** para garantir execução em apenas uma instância.
 | `DevChallengeCleanupService` | `0 45 3 * * *` (`dev.challenge.cleanup.cron`) | Dev challenge tokens (duplo TOTP) expirados | lockAtMostFor PT15M |
 | `NotificationCleanupService` | `0 0 4 * * *` (`notification.cleanup.cron`) | Notificações lidas mais antigas que `notification.read.retention-days` | lockAtMostFor PT15M |
 | `ReceivableOverdueJob` | `0 5 0 * * *` America/Sao_Paulo (`pdv.on-account.overdue.cron`) | Não remove: marca `VENCIDO` o marcado em aberto com prazo vencido (CRM-F010). A regra "quem tem vencido não marca" calcula o vencido na leitura e não depende dele | lockAtMostFor PT10M |
+| `ProdutoTesteVencidosJob` | `0 10 0 * * *` America/Sao_Paulo (`estoque.teste.vencidos.cron`) | Não remove: passa para `PARA_DECIDIR` o produto em teste com prazo vencido, congela as métricas e notifica (EST-F062, V222). Ler `GET /estoque/testes` faz o mesmo para quem o job não pegou | lockAtMostFor PT10M |
 
 ### Pool de threads dos jobs (C019)
 

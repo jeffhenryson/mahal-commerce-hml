@@ -51,4 +51,7 @@ public class TopProductResponseDTO {
     @Schema(description = "Posição (1 = primeiro) no período anterior (prevFrom/prevTo). Nulo = novo no ranking, ou "
             + "período anterior não informado.")
     private Integer posicaoAnterior;
+
+    /** Produto em teste (ou variação de um): selo "Em teste" no carrossel e no ranking. */
+    private Boolean testProduct;
 }

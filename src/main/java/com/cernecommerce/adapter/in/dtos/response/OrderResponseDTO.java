@@ -99,4 +99,10 @@ public class OrderResponseDTO {
 
     @Schema(description = "CRM-F010 — o marcado do pedido, se houver. Só em GET /orders/{id}.")
     private Long receivableId;
+
+    /**
+     * V224 — caixas que esta venda abriu (o PDV mostra "Caixa CX-0142 aberta (12 un.)"). Preenchido na resposta da
+     * venda de balcão; nulo nas outras.
+     */
+    private List<StockBoxResponses.Opened> boxesOpened;
 }

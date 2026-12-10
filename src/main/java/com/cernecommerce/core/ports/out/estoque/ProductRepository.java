@@ -79,8 +79,8 @@ public interface ProductRepository {
     Optional<Product> findBySku(String sku);
 
     /**
-     * V219 — flag Produto teste do produto (SKU pai). Fica fora do record {@link Product} de propósito:
-     * é marcação de indicador, não de catálogo, e o save do produto não pode zerá-la.
+     * V219 — flag Produto em teste do produto (SKU pai). Fica fora do record {@link Product} de propósito:
+     * é escrita pelo ciclo do teste (V222), e o save do produto não pode zerá-la.
      * Vazio quando o SKU não é de produto.
      */
     Optional<Boolean> findTestProduct(String sku);
@@ -101,6 +101,12 @@ public interface ProductRepository {
 
     /** PDV-C059 — {@link #findByAnySku} em lote. SKU sem produto não traz nada; cada produto vem uma vez. */
     List<Product> findByAnySkuIn(Collection<String> skus);
+
+    /**
+     * Produtos com as variações, na ordem dos ids pedidos (a página já ordenada da lista do catálogo).
+     * Id sem produto fica de fora.
+     */
+    List<Product> findAllByIdsOrdered(List<Long> ids);
 
     /**
      * Indica se o SKU existe no catálogo, seja como SKU pai de um produto ou como SKU de uma

@@ -105,8 +105,8 @@ public class ProductPatchRequest {
     private Boolean sampleProduct;
 
     /**
-     * V219 — Produto teste: pedido com ele sai de todos os números de Indicadores e do Dashboard,
-     * inclusive retroativamente. Nulo mantém. Não confundir com {@code sampleProduct} (testador).
+     * Produto em teste (V219/V222): em avaliação de compra; marcar abre o teste, desmarcar sem decisão o
+     * descarta. As vendas são reais. Nulo mantém. Não confundir com {@code sampleProduct} (testador).
      */
     private Boolean testProduct;
 

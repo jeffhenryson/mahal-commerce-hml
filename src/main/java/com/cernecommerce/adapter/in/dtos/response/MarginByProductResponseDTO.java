@@ -16,4 +16,7 @@ public class MarginByProductResponseDTO {
 
     private BigDecimal quantitySold;
     private BigDecimal margin;
+
+    /** Produto em teste (ou variação de um): selo "Em teste". */
+    private Boolean testProduct;
 }

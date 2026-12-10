@@ -22,4 +22,13 @@ public interface StockCountRepository {
 
     /** Balanços do depósito, dos mais recentes para os mais antigos. */
     PageResult<StockCount> findByWarehouseId(Long warehouseId, int page, int size);
+
+    /** V225 — só os de um status (o PDV lista as ABERTA para "Continuar contagem"). */
+    PageResult<StockCount> findByWarehouseIdAndStatus(Long warehouseId,
+            com.cernecommerce.core.domain.model.estoque.StockCountStatus status, int page, int size);
+
+    /** V225 — a contagem é cega? Cega não fecha por {@code /close} nem conta pelo {@code POST /items}. */
+    default boolean isBlind(Long id) {
+        return false;
+    }
 }

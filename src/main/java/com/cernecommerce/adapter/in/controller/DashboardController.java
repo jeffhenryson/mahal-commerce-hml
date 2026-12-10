@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -41,13 +42,17 @@ public class DashboardController {
     }
 
     @Operation(summary = "O que precisa de atenção agora",
-            description = "Estoque abaixo do mínimo, marcados vencidos (com total), caixa aberto há mais de 12h e "
-                    + "pedidos do app parados há mais de 10 min. Cada item traz `link` e `acao`. Lista vazia = tudo em "
+            description = "Estoque abaixo do mínimo, marcados vencidos (com total), caixa aberto há mais de 16h e "
+                    + "pedidos do app parados há mais de 10 min. Contagem de estoque "
+                    + "aguardando aprovação só aparece com `ESTOQUE_STOCK_MANAGE`. Cada item traz `link` e `acao`. Lista vazia = tudo em "
                     + "ordem. Mais grave primeiro.")
     @ApiResponse(responseCode = "200", description = "OK")
     @GetMapping("/atencao")
     @PreAuthorize("hasAuthority('ORDER_READ')")
-    public List<AtencaoItemResponseDTO> atencao() {
-        return useCase.atencao().stream().map(AtencaoItemResponseDTO::from).toList();
+    public List<AtencaoItemResponseDTO> atencao(Authentication authentication) {
+        // Quem só vende ou conta não pode ver a diferença da contagem (PROMPT_BACKEND_CAIXAS_CONTAGEM §0).
+        boolean gerenteDeEstoque = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ESTOQUE_STOCK_MANAGE".equals(a.getAuthority()));
+        return useCase.atencao(gerenteDeEstoque).stream().map(AtencaoItemResponseDTO::from).toList();
     }
 }

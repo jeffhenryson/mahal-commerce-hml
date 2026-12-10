@@ -14,18 +14,33 @@ public final class Atencao {
     }
 
     public enum Tipo { ESTOQUE_BAIXO, MARCADOS_VENCIDOS, CAIXA_ABERTO, PEDIDOS_APP_PARADOS, MESAS_ABERTAS,
-        CARRINHOS }
+        CARRINHOS, PRODUTO_TESTE, CONTAGEM_REVISAO }
 
     /** {@code perigo}: resolver já (estoque crítico, caixa esquecido). {@code alerta}: olhar hoje. */
     public enum Nivel { ALERTA, PERIGO }
 
     /**
-     * @param quantidade quantos (produtos, marcados, caixas, pedidos)
+     * @param quantidade quantos (produtos, marcados, caixas, pedidos); nulo quando não se conta (teste de produto)
      * @param total      valor somado, quando faz sentido (marcados vencidos); senão nulo
      * @param acao       texto do link ("Ver estoque")
+     * @param acoes      botões extras ({@code PRODUTO_TESTE}: "Aprovar", "Ver teste"); vazio nos outros tipos, e o
+     *                   front usa {@code link}/{@code acao}
      */
-    public record Item(Tipo tipo, Nivel nivel, String icone, String titulo, String detalhe, long quantidade,
-            BigDecimal total, String link, String acao) {
+    public record Item(Tipo tipo, Nivel nivel, String icone, String titulo, String detalhe, Long quantidade,
+            BigDecimal total, String link, String acao, List<Acao> acoes) {
+
+        public Item {
+            acoes = acoes == null ? List.of() : List.copyOf(acoes);
+        }
+
+        public Item(Tipo tipo, Nivel nivel, String icone, String titulo, String detalhe, long quantidade,
+                BigDecimal total, String link, String acao) {
+            this(tipo, nivel, icone, titulo, detalhe, Long.valueOf(quantidade), total, link, acao, List.of());
+        }
+    }
+
+    /** Um botão do item: rótulo e para onde leva. */
+    public record Acao(String rotulo, String link) {
     }
 
     public record MarcadosVencidos(long quantidade, BigDecimal total) {

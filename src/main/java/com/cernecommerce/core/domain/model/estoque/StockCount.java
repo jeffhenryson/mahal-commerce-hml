@@ -114,7 +114,7 @@ public record StockCount(Long id, Long warehouseId, StockCountStatus status, Str
 
     /** Marca como fechada, carimbando o instante. Os ajustes de saldo são aplicados pelo service. */
     public StockCount closed() {
-        return new StockCount(id, warehouseId, StockCountStatus.FECHADA, username, createdAt,
+        return new StockCount(id, warehouseId, StockCountStatus.APROVADA, username, createdAt,
                 Instant.now(), items);
     }
 

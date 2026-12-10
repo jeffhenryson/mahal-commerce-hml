@@ -1800,6 +1800,11 @@ KIT-001)"`) — nenhuma mudança de contrato nesses dois endpoints.
 
 ### Balanço de inventário — `/estoque/stock-counts` — Permissão: ESTOQUE_STOCK_MANAGE
 
+> Desde a V225 (EST-F064) o `POST`, o `cancel` e os `GET` aceitam `ESTOQUE_PRODUCT_READ` ou `ESTOQUE_STOCK_MANAGE` por causa da
+> [contagem cega](#contagem-cega--estoquestock-counts-blind-true--permissão-estoque_product_read); o balanço
+> antigo (sem `blind`) continua exigindo `ESTOQUE_STOCK_MANAGE`, conferido no controller (`403`). Nos `GET`,
+> `items` só vem para quem tem `ESTOQUE_STOCK_MANAGE`. `FECHADA` passou a se chamar `APROVADA`.
+
 O balanço (EST-F006) é uma **sessão**: abre-se para um depósito, contam-se os SKUs aos poucos, e o
 fechamento aplica os ajustes de uma vez. Só pode haver **um balanço aberto por depósito** — dois
 simultâneos contariam o mesmo saldo e se sobrescreveriam.
@@ -1810,7 +1815,7 @@ POST   /estoque/stock-counts/{id}/items { "sku": "NARG-001", "countedQuantity": 
 POST   /estoque/stock-counts/{id}/close
 POST   /estoque/stock-counts/{id}/cancel
 GET    /estoque/stock-counts/{id}
-GET    /estoque/stock-counts?warehouseCode=LOJA-01&page=0&size=20
+GET    /estoque/stock-counts?warehouseCode=LOJA-01&status=ABERTA&page=0&size=20   // status opcional
 ```
 
 ```json
@@ -1818,7 +1823,7 @@ GET    /estoque/stock-counts?warehouseCode=LOJA-01&page=0&size=20
 {
   "id": 50,
   "warehouseCode": "LOJA-01",
-  "status": "FECHADA",            // ABERTA | FECHADA | CANCELADA
+  "status": "APROVADA",           // ABERTA | EM_REVISAO | APROVADA | PARCIAL | CANCELADA
   "username": "gerente",
   "createdAt": "2026-07-27T09:00:00Z",
   "closedAt": "2026-07-27T18:00:00Z",
@@ -1848,7 +1853,157 @@ depois do commit. Fechar duas vezes é `409 STOCK_COUNT_NOT_OPEN`, não ajuste e
 **Cancelar** abandona o balanço sem tocar em saldo nenhum e libera o depósito para um novo.
 
 Erros: `404 STOCK_COUNT_NOT_FOUND`, `404 WAREHOUSE_NOT_FOUND`, `404 PRODUCT_NOT_FOUND`,
-`409 STOCK_COUNT_ALREADY_OPEN`, `409 STOCK_COUNT_NOT_OPEN`.
+`409 STOCK_COUNT_ALREADY_OPEN`, `409 STOCK_COUNT_NOT_OPEN`. Numa contagem cega: `/close` é `409 USE_APPROVE` e
+`POST /items` é `409 USE_PUT`.
+
+---
+
+### Contagem cega — `/estoque/stock-counts` (`blind: true`) — Permissão: ESTOQUE_PRODUCT_READ
+
+> Toda rota aceita também `ESTOQUE_STOCK_MANAGE` (o gerente que abre a contagem consegue contá-la).
+
+EST-F064, fatias B (até o envio) e C (revisão e aprovação). Quem conta **nunca** recebe esperado, diferença ou
+vendas durante: nenhuma das rotas de contagem tem esses campos, e o `GET /{id}`/lista vem sem `items` para quem não
+tem `ESTOQUE_STOCK_MANAGE`. As três rotas da revisão (`review`, `movements`, `approve`) são **só** de
+`ESTOQUE_STOCK_MANAGE` e são as únicas com esperado — ver [Revisão e aprovação](#revisão-e-aprovação-da-contagem-cega--permissão-estoque_stock_manage).
+
+```
+POST /estoque/stock-counts                  { "warehouseCode": "LOJA-01", "blind": true,
+                                              "scope": { "categories": [3], "brands": [], "onlyLastDiff": false },
+                                              "split": true }
+POST /estoque/stock-counts/{id}/assignments { "categories": [3, 4] }
+GET  /estoque/stock-counts/{id}/progress
+GET  /estoque/stock-counts/{id}/next?after=SKU
+GET  /estoque/stock-counts/{id}/items/{sku}
+GET  /estoque/stock-counts/{id}/items/by-barcode/{code}
+PUT  /estoque/stock-counts/{id}/items/{sku} { "units": 8 } | { "closedBoxes": 3, "loose": 0, "scannedBoxCodes": [] }
+                                            | { "packaging": { "CARTEIRA": 1, "MACO": 3, "UNIDADE": 4 } } | { "notFound": true }
+POST /estoque/stock-counts/{id}/items/{sku}/skip
+POST /estoque/stock-counts/{id}/pause   |   /resume
+POST /estoque/stock-counts/{id}/submit
+POST /estoque/stock-counts/{id}/cancel
+```
+
+- **Abrir** cria o cabeçalho (`displayNumber`, o "#12"), a foto (`stock_count_snapshot`) e um item pendente por SKU
+  do escopo, na mesma transação. Escopo: produtos `ATIVO` do depósito, por categorias/marcas (vazio = tudo);
+  `onlyLastDiff` fica com os que divergiram na última contagem aprovada. Fora: produto com lote, kit e base só
+  estrutura. SKU controlado por caixas vira item `CAIXAS`. **Cigarro por modelo:** toda cadeia de embalagem
+  (EST-F032) com pelo menos dois níveis no escopo vira **um** item `CIGARRO`, cujo `sku` é o nível mais baixo
+  presente; níveis por altura na cadeia (`UNIDADE`, `MACO`, `CARTEIRA`). A foto continua com uma linha por SKU.
+  Resposta `201` com o cabeçalho: `id, displayNumber, warehouseCode, status, blind, username, createdAt, snapshotAt,
+  pausedAt, submittedAt, scope, split, assignments[{username, categories}]`.
+- **Fila** (`/next`): pulados por último; na contagem dividida, primeiro as categorias de quem pede, depois sem dono,
+  depois as dos outros; dentro, categoria → marca → nome. `after` devolve o pendente seguinte a ele, dando a volta.
+  `204` quando não falta nenhum.
+- **Item** (`BlindItem`): `sku, productName, variantLabel, brand, category, barcode, imageUrl, kind
+  (UNIDADES|CAIXAS|CIGARRO), cigarro, position, total, counted {units, closedBoxes, loose, scannedBoxCodes,
+  packaging, notFound}, skipped`. `counted` é só o que já foi digitado. `cigarro` (só no item `CIGARRO`):
+  `{skus: {CARTEIRA: "...", MACO: "...", UNIDADE: "..."}}`, os SKUs dos níveis do modelo. O bip de qualquer nível
+  (código do SKU de nível ou do catálogo) abre o item do modelo.
+- **Contar** (`PUT`) responde só `{"status": "ACCEPTED" | "RECOUNT_REQUESTED"}`. O esperado é o saldo do depósito
+  **na hora** (venda depois do início já descontada). Divergiu na primeira vez e `countAutoRecount` ligado
+  (`/estoque/config`, padrão `true`): `RECOUNT_REQUESTED`, sem dizer acima ou abaixo, e o item volta à fila; na
+  segunda vale o que vier. Item de caixas compara fechadas e soltas separadas. Item de cigarro manda `packaging` com
+  **exatamente** os níveis do modelo e compara nível a nível (mesmo total com níveis trocados diverge).
+- **Pausar** só marca `pausedAt` (não bloqueia); **enviar** passa a `EM_REVISAO` e devolve `{counted, skipped,
+  notFound}` (pendentes contam como `skipped`). **Cancelar**: quem iniciou ou o gerente de estoque.
+- `GET /progress` → `{total, counted, skipped, notFound, byCategory: [{categoryId, name, total, counted}]}`.
+
+Erros: `400 STOCK_COUNT_EMPTY_SCOPE`, `400 INVALID_COUNT_ITEM` (campo do tipo errado; `packaging` fora do cigarro,
+com nível desconhecido, negativo ou sem todos os níveis do modelo),
+`403 STOCK_COUNT_CANCEL_FORBIDDEN`, `404 NOT_IN_SCOPE`, `404 STOCK_COUNT_NOT_FOUND`, `409 STOCK_COUNT_NOT_OPEN`,
+`409 STOCK_COUNT_SCOPE_OVERLAP` (`{..., countId, displayNumber}` da contagem que já cobre os SKUs),
+`409 CATEGORY_TAKEN` (`{..., categories}`).
+
+### Revisão e aprovação da contagem cega — Permissão: ESTOQUE_STOCK_MANAGE
+
+EST-F064, fatia C. Só o gerente; quem tem só `ESTOQUE_PRODUCT_READ` recebe 403.
+
+```
+GET  /estoque/stock-counts/{id}/review
+GET  /estoque/stock-counts/{id}/items/{sku}/movements
+POST /estoque/stock-counts/{id}/approve   { "items": [ { "sku": "PAPEL", "decision": "APROVADO", "reason": "SUMICO",
+                                                         "reasonText": null, "recountBy": null, "extraBoxUnits": null } ],
+                                            "finish": true }
+```
+
+- **`GET /review`** → `{id, displayNumber, status, startedBy, snapshotAt, submittedAt, approvedBy, approvedAt,
+  totals: {items, withDiff, diffCost, diffSale, closedBoxesMissing}, items: [...]}`. Cada item: `sku, productName,
+  variantLabel, category, kind, expected {total, closedBoxes, loose, packaging}, counted {…} (null se não contado),
+  diffUnits, diffCost, diffSale, salesDuring, countedBy, countedAt, recounted, firstAttempt, skipped, notFound,
+  flags, decision, reason, reasonText, decidedBy, recountBy`.
+  - `expected` é o esperado **no momento da contagem** (`expected_at_count`); item não contado traz o da foto.
+  - `diffUnits = contado − esperado`. Caixas: as fechadas a menos são as mais recentes (o total contado usou as `n`
+    mais antigas); as a mais valem a mediana das fechadas na contagem ou, sem fechada para medir, a mediana da
+    última composição de entrada. Cigarro: diferença por nível × unidades do nível, em unidades do nível mais baixo.
+  - `diffCost`/`diffSale` usam `unit_cost`/`sale_price` da foto (cigarro: nível a nível); sem preço, zero.
+  - `salesDuring`: saídas de venda (`ORDER`, `COMANDA`, `RESERVATION`) entre a foto e a contagem do item.
+  - `flags`: `CAIXA_FECHADA_FALTANDO`, `SOLTAS_ABAIXO`, `SOBRA`.
+- **`GET /items/{sku}/movements`** → `[{id, sku, type, quantity, reason, username, createdAt, orderNumber, boxCode}]`,
+  de 7 dias antes da foto até agora, mais recentes primeiro: movimentações (`orderNumber` na venda), aberturas
+  (`ABERTURA_CAIXA`) e perdas de caixa (`CAIXA_PERDIDA`). No cigarro, todos os níveis do modelo.
+- **`POST /approve`** decide itens (até 2000) e/ou encerra; devolve a revisão atualizada. Aceita contagem em revisão
+  (`EM_REVISAO`, ou `ABERTA` reaberta por recontagem); trava o cabeçalho (`SELECT … FOR UPDATE`).
+  - `APROVADO` exige `reason` (`SUMICO`, `QUEBRA`, `VENDA_NAO_REGISTRADA`, `ERRO_ENTRADA`, `CONSUMO_INTERNO`,
+    `ERRO_CONTAGEM`, `OUTRO`; `OUTRO` exige `reasonText`) e item contado. Lança na hora o ajuste: `ENTRADA` ou
+    `SAIDA` do delta, motivo `Contagem #12 · SUMICO`, origem `STOCK_COUNT` (id da contagem). A saída nunca passa do
+    saldo de agora. Caixas: as fechadas a menos (as mais recentes) viram `PERDIDA` antes da saída; as a mais nascem
+    como caixas novas depois da entrada, do tamanho calculado ou de `extraBoxUnits`. Cigarro: um movimento por nível.
+  - `IGNORADO` só registra; não mexe no estoque.
+  - `RECONTAGEM` zera o item e o devolve à fila (primeiro na fila de `recountBy`, se vier); a contagem volta a
+    `ABERTA` e retorna sozinha a `EM_REVISAO` quando o último item pedido é contado.
+  - `finish: true`: item contado sem diferença e sem decisão vira aprovado sem movimento; com diferença e sem decisão,
+    `IGNORADO`. Fica `APROVADA`, ou `PARCIAL` se houver ignorado ou recontagem pendente; grava `approvedBy`/`approvedAt`.
+
+Erros: `400 INVALID_COUNT_DECISION` (sem motivo, `OUTRO` sem texto, aprovar item não contado), `400 VALIDATION_ERROR`,
+`403`, `404 NOT_IN_SCOPE`, `404 STOCK_COUNT_NOT_FOUND`, `409 COUNT_ITEM_ALREADY_APPROVED` (item já aprovado não aceita
+nova decisão), `409 STOCK_COUNT_NOT_OPEN` (contagem aberta nunca enviada, aprovada ou cancelada).
+
+### Exportação, última contagem por categoria e perdas — Permissão: ESTOQUE_STOCK_MANAGE
+
+EST-F064, fatia D. Quem tem só `ESTOQUE_PRODUCT_READ` recebe 403 nas três.
+
+```
+GET /estoque/stock-counts/{id}/export?format=csv|pdf
+GET /estoque/stock-counts/last-by-category?warehouseCode=
+GET /estoque/losses?from=&to=&warehouseCode=
+```
+
+- **`GET /{id}/export`** baixa a revisão como `contagem-12.csv` ou `contagem-12.pdf` (o número é o `displayNumber`).
+  - `csv`: todos os itens, UTF-8 com BOM, separador `;`, vírgula decimal e datas no fuso da loja, para abrir direto no
+    Excel em português. 23 colunas, de `SKU` a `Decidido por`. Texto começado por `=`, `+`, `-` ou `@` recebe `'` na
+    frente, para o Excel não executar como fórmula. Item não contado sai com contado e diferença em branco.
+  - `pdf`: totais, só os itens com diferença ou flag e as linhas de assinatura (contagem e aprovação).
+  - Erros: `400 BAD_REQUEST` (outro `format`), `404 STOCK_COUNT_NOT_FOUND`.
+- **`GET /last-by-category`** → `[{categoryId, name, lastApprovedAt, days}]`: cada categoria com produto contável e a
+  última vez que um item dela foi contado e aceito numa contagem encerrada (`APROVADA` ou `PARCIAL`; balanço antigo
+  conta). Nunca contada vem primeiro, com `lastApprovedAt` e `days` nulos; depois, da mais antiga para a mais nova.
+  `days` conta dias do calendário da loja. `categoryId` nulo é "Sem categoria". Sem `warehouseCode`, todos os depósitos.
+- **`GET /losses`** → o que as contagens cegas aprovadas tiraram do estoque:
+
+```json
+{
+  "totalCost": 184.30, "totalSale": 402.00,
+  "byPeriod":    [ { "date": "2026-12-09", "cost": 184.30, "sale": 402.00 } ],
+  "topProducts": [ { "sku": "PAPEL", "productName": "Papel · King", "units": 8, "cost": 40.00, "sale": 80.00, "times": 1 } ],
+  "byCategory":  [ { "categoryId": 3, "name": "Sedas", "units": 8, "cost": 40.00 } ],
+  "byShift":     [ { "shift": "NOITE", "cost": 60.00 } ],
+  "byOperator":  [ { "username": "ana", "name": null, "cost": 60.00, "units": 3.000 } ],
+  "lostBoxes":   [ { "code": "CX-0003", "sku": "PAPEL", "productName": "Papel · King", "units": 8,
+                     "lostAt": "2026-12-09T15:00:00Z", "countId": 7 } ]
+}
+```
+
+  - Entra o item `APROVADO` com falta e motivo diferente de `ERRO_CONTAGEM`. Os valores são **positivos** e usam o custo e
+    o preço da foto (cigarro: nível a nível; sem preço, zero). Sobra não abate perda.
+  - `from`/`to`: instantes ISO da aprovação, inclusivos e opcionais. `byPeriod`: dia do calendário da loja, sem os dias
+    sem perda. `topProducts`: os 10 de maior custo; `times` é em quantas contagens faltou.
+  - `byShift` (`MANHA` 6–12h, `TARDE` 12–18h, `NOITE` 18–24h, `MADRUGADA` 0–6h) e `byOperator` dividem a perda pelo tempo
+    de cada sessão de caixa do depósito entre a contagem anterior do SKU e esta. **Indicam quem estava no caixa, não quem
+    causou a perda.** Primeira contagem do SKU, ou intervalo sem caixa aberto, entra nos totais e fica fora dos dois: a
+    soma deles pode ser menor que `totalCost`. Cada sessão conta no máximo 16h (caixa esquecido aberto).
+  - `byOperator[].name` é sempre nulo: o cadastro de usuário só tem o username.
+  - Erros: `400` (data inválida), `404 WAREHOUSE_NOT_FOUND`.
 
 ---
 
@@ -4394,13 +4549,110 @@ ausente mantém, `null` limpa.
   `from`/`to` em instante não mudam: quem chama monta o intervalo com a virada.
 - `GET /orders/analytics/customers`: cada linha ganha `phoneLast4`, os 4 últimos dígitos do contato do cliente, ou `null`,
   para distinguir homônimos.
-- **Produto teste (V219).** `PUT /estoque/products/{sku}/produto-teste {"testProduct": true}` (`ESTOQUE_PRODUCT_MANAGE`,
-  só SKU pai, 404 se não existe) e `testProduct` no `PATCH /estoque/products/{sku}`; `GET /estoque/products/produto-teste`
-  (`ESTOQUE_PRODUCT_READ`) lista os SKUs marcados; `testProduct` vem no detalhe e no PATCH do produto (nulo nas listas).
-  Pedido com **qualquer** item de Produto teste (SKU pai ou variação) sai de todos os números de Indicadores e do
-  Dashboard — `/orders/summary`, `/orders/analytics/*`, `/vendas/metas/*`, `/financeiro/margem`, `/dashboard/atividade`,
-  ranking de clientes, indicadores da Central de Pedidos e o assistente —, calculado na consulta: vale para o passado e
-  desmarcar devolve. Lista de pedidos, caixa e fechamento não mudam. Mudança gera `PRODUCT_TEST_FLAG_CHANGED`.
+- **Produto em teste (V219, redefinido na V222).** `PUT /estoque/products/{sku}/produto-teste {"testProduct": true}`
+  (`ESTOQUE_PRODUCT_MANAGE`, só SKU pai, 404 se não existe) e `testProduct` no `PATCH /estoque/products/{sku}`;
+  `GET /estoque/products/produto-teste` (`ESTOQUE_PRODUCT_READ`) lista os SKUs marcados; `testProduct` vem no detalhe, no
+  PATCH e nas listas do produto. **Desde a V222 produto teste é produto em avaliação de compra e as vendas dele são
+  reais:** a exclusão da V219 ("venda de teste sai dos indicadores") foi retirada de todas as consultas. Marcar abre um
+  teste (ver *Produtos em teste* abaixo); desmarcar sem decisão descarta o teste aberto. Mudança gera
+  `PRODUCT_TEST_FLAG_CHANGED`. O selo "Em teste" chega como `testProduct` em `/orders/analytics/top-products` e em
+  `topProductsByMargin` de `/financeiro/margem`.
+- **Produtos em teste (V222).** Todos com `ESTOQUE_PRODUCT_MANAGE`:
+  - `GET /estoque/testes?status=EM_TESTE|PARA_DECIDIR|ENCERRADO&sort=MAIS_RAPIDO|MAIS_LENTO|PERCENT_VENDIDO|PRAZO` —
+    `{items: TesteResumo[], contadores: {EM_TESTE, PARA_DECIDIR, ENCERRADO}}`, sem paginação; padrão `EM_TESTE`;
+    `ENCERRADO` traz os últimos 100. Ler também passa para `PARA_DECIDIR` o teste vencido que o job não pegou.
+  - `GET /estoque/products/{sku}/teste` (SKU pai ou variação) — `{atual: TesteDetalhe|null, historico: [...]}`. O detalhe
+    traz `metricas` (lote, vendidos, restantes, % vendido, % em 30 dias, tempo médio/mediano FIFO, ritmo semanal,
+    projeção, receita, custo...), `variantes`, `serie` (um ponto por dia) e `sugestoes` (`estoqueMinimo`,
+    `recompraQtd`, `precoLiquidacao`). 404 `PRODUCT_NOT_FOUND`.
+  - `POST /estoque/products/{sku}/teste/decisao {veredito, observacao?, estoqueMinimo?, recompraQtd?, estenderDias?,
+    acaoReprovado?}` — `APROVADO` desmarca, grava o ponto de reposição (`estoqueMinimo` obrigatório no produto simples) e,
+    com `recompraQtd > 0`, põe o SKU na Lista de reposição; `OBSERVAR` exige `estenderDias` 15 ou 30 e volta a
+    `EM_TESTE` com o lote original; `REPROVADO` exige `acaoReprovado` (`LIQUIDAR`, `MANTER`, `DESATIVAR_AO_ZERAR`) e
+    desmarca. Responde como o GET. Erros: `400 INVALID_PRODUTO_TESTE`, `404 PRODUTO_TESTE_NOT_FOUND` (sem teste aberto),
+    `409 PRODUTO_TESTE_DECIDIDO`. Auditoria `PRODUTO_TESTE_DECIDIDO`.
+  - `PATCH /estoque/products/{sku}/teste {inicioEm?, prazoDias?}` — reprograma o teste aberto e recalcula; `400` com
+    `prazoDias < 1`, `inicioEm` no futuro ou corpo vazio. Auditoria `PRODUTO_TESTE_ALTERADO`.
+  - `GET` e `PUT /estoque/config {testePrazoDias, testeAprovarPercent, testeReprovarPercent, reposicaoSemanas,
+    recompraSemanas}` — `400` se `reprovar >= aprovar`, percentuais fora de 0–100, prazo ou semanas < 1. Auditoria
+    `ESTOQUE_CONFIG_UPDATED`.
+  - Veredito sugerido: `APROVADO` com `percentVendido >= testeAprovarPercent` ou lote esgotado antes do prazo,
+    `REPROVADO` abaixo de `testeReprovarPercent`, `OBSERVAR` entre os dois. O lote que esgota vai para `PARA_DECIDIR` na
+    hora da movimentação; o vencido, pelo job das 00:10 (`ProdutoTesteVencidosJob`), com notificação.
+    `GET /dashboard/atencao` ganha o tipo `PRODUTO_TESTE` (um item por teste esperando decisão, `quantidade` nula,
+    `acoes: [{rotulo, link}]` com o veredito sugerido e "Ver teste").
+- **Caixas (V223, V224).** Subdivisão do saldo de um SKU em caixas fechadas e abertas, como o lote (EST-F008):
+  `saldo = soltas + Σ restante(ABERTA) + Σ inicial(FECHADA)`. As soltas não são guardadas, saem da conta.
+  - `PUT /estoque/products/{sku}/box-controlled {"enabled": true}` (`ESTOQUE_PRODUCT_MANAGE`) → 204. Vale para produto
+    sem variações ou para a variação. Ligar não cria caixa: o saldo inteiro vira soltas. Desligar esvazia as caixas
+    fechadas e abertas (`VAZIA`, `closeReason = CONTROLE_DESLIGADO`) e o saldo não muda. 422
+    `BOX_CONTROL_NOT_ALLOWED` com `reason`: `CIGARRO` (SKU numa embalagem de cigarro ou categoria de cigarro), `KIT`,
+    `SO_ESTRUTURA` (base de produto com variações não vendável), `SESSAO`, `LOTE`. 404 `PRODUCT_NOT_FOUND`. Auditoria
+    `STOCK_BOX_CONTROL_CHANGED`.
+  - Entrada com composição: `boxComposition {boxes: [12, 12, 8], loose: 0}` em `POST /estoque/movements` (só
+    `ENTRADA`), em cada item de `POST /compras/goods-receipts` e em cada override de `POST /compras/nfe-confirm`. Cada
+    caixa ≥ 1 e `Σ boxes + loose` = quantidade, senão 400 `BOX_COMPOSITION_MISMATCH` (também quando vem em movimento
+    que não é `ENTRADA`). SKU sem o interruptor ligado: 422 `BOX_CONTROL_DISABLED`. As caixas nascem `FECHADA` com
+    código `CX-0001`, `CX-0002`... (sai do id, nunca reutilizado) e voltam na resposta para as etiquetas:
+    `boxesCreated [{id, code, units}]` no saldo do movimento e `boxesCreated [{id, code, units, sku, productName}]` no
+    primeiro item de cada SKU do recebimento/NF-e. Sem composição, a entrada entra solta, como antes.
+  - Consumo em toda `SAIDA` (venda, comanda, reserva, manual): primeiro as soltas, depois a aberta mais antiga, depois
+    abre a fechada mais antiga (recebimento mais antigo). Venda fracionada tira a unidade inteira de cima da caixa e o
+    resto vira solto. Caixas que não cobrem não geram erro (o saldo é quem valida). Abertura por venda grava
+    `openReason = VENDA`, o operador e o pedido; a manual grava `MANUAL`. Auditoria `STOCK_BOX_OPENED`.
+  - `AJUSTE` (valor absoluto) em SKU controlado por caixas: 422 `BOX_CONTROLLED_ABSOLUTE_ADJUST` (a contagem cega das
+    próximas fatias é o caminho). Devolução e outras `ENTRADA` sem composição voltam como soltas.
+  - `POST /pdv/sessions/{id}/sales` devolve `boxesOpened [{sku, productName, code, units}]` com as caixas que a venda
+    abriu.
+  - `GET /estoque/products/{sku}/boxes?warehouseCode=&status=FECHADA,ABERTA` (`ESTOQUE_PRODUCT_READ`) —
+    `[{id, code, sku, warehouseCode, status, initialUnits, remainingUnits, receivedAt, openedAt, openedBy, openReason,
+    openOrderNumber, emptiedAt, lostAt}]`, recebimento mais antigo primeiro; sem `warehouseCode`, todos os depósitos.
+  - `POST /estoque/products/{sku}/boxes/{id}/open?warehouseCode=` e `POST .../boxes/open-oldest?warehouseCode=`
+    (`ESTOQUE_PRODUCT_READ`: o operador do PDV abre) → a caixa. 404 `STOCK_BOX_NOT_FOUND`, 409 `BOX_NOT_CLOSED`, 409
+    `NO_CLOSED_BOX`. O saldo não muda.
+  - `GET /estoque/products/{sku}/boxes/last-composition` (`ESTOQUE_PRODUCT_READ`) → `{boxes, loose}` da última entrada
+    com caixas (sugestão para a próxima) ou 204.
+  - `boxControlled` e `boxSummary {closed, closedUnits, open: [{code, remaining, initial}], loose}` no produto e em cada
+    variação: no detalhe e nas duas listas de `GET /estoque/products`. O resumo é do depósito padrão
+    (`estoque.warehouse.default-code`; na lista do catálogo, o `warehouseCode` do filtro) e, sem padrão configurado,
+    a soma dos depósitos. Nulo quando o SKU não é controlado por caixas.
+  - `GET /estoque/boxes/alerts?warehouseCode=` (`ESTOQUE_PRODUCT_MANAGE`) → `[{tipo, sku, productName, warehouseCode,
+    boxCodes, dias}]`. `CAIXA_ABERTA_PARADA`: caixa aberta sem venda do SKU há mais de `boxIdleDays` dias, contando da
+    abertura quando ela é mais recente. `CAIXAS_ABERTAS_MULTIPLAS`: mais de uma aberta do mesmo SKU no mesmo depósito
+    (`dias` nulo).
+  - `/estoque/config` ganha `boxIdleDays` (padrão 7, ≥ 1); no `PUT` é opcional e, ausente, mantém o atual.
+- **Contagem cega (V225–V227), fatia B.** Ver [Contagem cega](#contagem-cega--estoquestock-counts-blind-true--permissão-estoque_product_read).
+  `FECHADA` → `APROVADA` no balanço; `GET /estoque/stock-counts?status=`; `/estoque/config` ganha `countAutoRecount`
+  (padrão `true`; ausente no `PUT`, mantém). Abrir, cancelar e consultar contagens passou a aceitar também `ESTOQUE_PRODUCT_READ`.
+- **Contagem cega (V228), fatia C.** `GET /{id}/review`, `GET /{id}/items/{sku}/movements` e `POST /{id}/approve`
+  (só `ESTOQUE_STOCK_MANAGE`); cigarro por modelo (item `CIGARRO`, `PUT` com `packaging`, `cigarro.skus` no item);
+  `INVALID_COUNT_DECISION` (400) e `COUNT_ITEM_ALREADY_APPROVED` (409). Ver [Revisão e aprovação](#revisão-e-aprovação-da-contagem-cega--permissão-estoque_stock_manage).
+- **Contagem cega, fatia D (sem migração).** `GET /estoque/stock-counts/{id}/export?format=csv|pdf`,
+  `GET /estoque/stock-counts/last-by-category` e `GET /estoque/losses` (só `ESTOQUE_STOCK_MANAGE`). Ver
+  [Exportação, última contagem por categoria e perdas](#exportação-última-contagem-por-categoria-e-perdas--permissão-estoque_stock_manage).
+  `GET /dashboard/atencao` ganha `CONTAGEM_REVISAO`, um item por contagem em `EM_REVISAO`, **só para quem também tem
+  `ESTOQUE_STOCK_MANAGE`**: título "Contagem #12 aguardando aprovação", detalhe "7 diferenças · −R$ 184,30 (custo)",
+  `quantidade` = itens com diferença, `total` = diferença a custo (com sinal), link `/app/estoque/contagem?id={id}`. Nível
+  `PERIGO` quando falta caixa fechada, senão `ALERTA`.
+- **Catálogo › lista no servidor (V220, V221).** `GET /estoque/products` passa a filtrar, ordenar e paginar no banco
+  quando vem qualquer parâmetro novo, uma ordenação nova ou lista separada por vírgula em `category`/`brand`; sem isso,
+  o comportamento antigo não muda.
+  - Parâmetros: `vendasDe`/`vendasAte` (dias, juntos; janela em dias comerciais, a anterior tem o mesmo tamanho),
+    `warehouseCode`/`depositoId`, `situacao` (`ATIVO,SEM_ESTOQUE,INATIVO,EXCLUIDO`), `estoqueSituacao`
+    (`CRITICO,ZERADO,NEGATIVO,EXCESSO`), `semVendaDias`, `nuncaVendido`, `emAlta`, `semFoto`, `semCusto`, `semEan`,
+    `semCategoria`, `semMarca`, `margemBaixa` (abaixo de `precificacao.margem.baixa-percent`, padrão 20), `margemNegativa`,
+    `promocao`, `superPromo`, `canal` (`PDV,MARKETPLACE,SALAO,FORA_MARKETPLACE`), `comVariacoes`, `essencia`,
+    `itemSalao`, `produtoTeste`, faixas `preco|custo|margem|estoque|cobertura|vendidos` + `Min`/`Max`, `fornecedorId`
+    (fornecedor da última compra), `cadastradoDe`/`Ate`, `ultimaVendaDe`/`Ate`, `atributo=Sabor:Uva`. `emAlta`, `EXCESSO`,
+    `cobertura*` e `vendidos*` exigem a janela.
+  - Ordenações novas: `PRECO_CUSTO`, `MARGEM_PERCENT`, `LUCRO_UNIDADE`, `ESTOQUE`, `VALOR_ESTOQUE`, `COBERTURA_DIAS`,
+    `VENDIDOS_PERIODO`, `FATURAMENTO_PERIODO`, `ULTIMA_VENDA`, `CREATED_AT`, `UPDATED_AT`. Nulos no fim nos dois
+    sentidos, desempate por nome e id.
+  - Cada item ganha `estoqueAtual`, `vendidosPeriodo`, `vendidosPeriodoAnterior`, `faturamentoPeriodo`, `ultimaVendaEm`,
+    `coberturaDias`, `lucroUnidade`, `valorEstoque`, `createdAt`, `updatedAt`, `testProduct` e, em teste, `teste:
+    {diaAtual, prazoDias, percentVendido}`. Campos de venda nulos sem a janela.
+  - "Venda" = status de receita dos indicadores, sem reembolsado; variação conta no pai, kit como o kit; venda de
+    produto em teste conta. Valor que não dá para entender → `400 INVALID_FILTER` com o nome do parâmetro.
 - **Histórico de metas.** `GET /vendas/metas?de=2025-12&ate=2026-12` (`ORDER_READ`, até 24 meses, senão
   `400 INVALID_REPORT_PERIOD`): um item por mês com `month`, `goal`/`stretchGoal` (os que valiam no mês; `null` = sem
   meta), `goalUpdatedBy`/`goalUpdatedAt`, `revenue`, `orders`, `averageTicket`, `bestDay`/`bestDayRevenue` (dia comercial;
@@ -4908,7 +5160,8 @@ interface TotpConfirmResponse {
 | `ESTOQUE_STOCK_MANAGE` **ou** `PDV_COMANDA_MANAGE` | `POST /estoque/open-packages/{sku}` — cadastrar lata já aberta (EST-F033) |
 | `ESTOQUE_STOCK_MANAGE` **ou** `PDV_COMANDA_MANAGE` | `POST /estoque/open-packages/{sku}/replace` — "Repor essência" (EST-F027). Quem repõe é o **atendente**, que tem a segunda e não a primeira |
 | `ESTOQUE_PRODUCT_READ` **ou** `PDV_COMANDA_MANAGE` | `GET /estoque/open-packages` e `GET /estoque/open-packages/{sku}` — o contador da lata alimenta a tela de sessão do atendente |
-| `ESTOQUE_STOCK_MANAGE` | `POST /estoque/movements`, `POST /estoque/conversions`, `PUT /estoque/products/{sku}/reorder-point`, `GET /estoque/integrity/orphan-skus`, `GET /estoque/integrity/reservation-mismatch` e todo o `/estoque/stock-counts` (balanço de inventário) |
+| `ESTOQUE_STOCK_MANAGE` | `POST /estoque/movements`, `POST /estoque/conversions`, `PUT /estoque/products/{sku}/reorder-point`, `GET /estoque/integrity/orphan-skus`, `GET /estoque/integrity/reservation-mismatch` e o balanço antigo de `/estoque/stock-counts` (abrir, item, fechar, cancelar) e os `items` no `GET`; revisão, movimentos e aprovação da contagem cega (`review`, `items/{sku}/movements`, `approve`, `export`, `last-by-category`, EST-F064); `GET /estoque/losses` e o item `CONTAGEM_REVISAO` de `GET /dashboard/atencao` |
+| `ESTOQUE_PRODUCT_READ` ou `ESTOQUE_STOCK_MANAGE` | Contagem cega até o envio (EST-F064): `POST /estoque/stock-counts` com `blind`, `assignments`, `progress`, `next`, `items/**`, `pause`/`resume`, `submit`, `cancel` da própria, `GET` de contagens sem itens |
 | `ESTOQUE_RESERVATION_READ` | `GET /estoque/reservations` e `GET /estoque/reservations/{id}` |
 | `ESTOQUE_KIT_MANAGE` | `PUT /estoque/products/{sku}/kit` — definir a receita de um kit |
 | `ESTOQUE_PRODUCT_MANAGE` | `POST /estoque/products`, `PATCH /estoque/products/{sku}` e `.../active` |

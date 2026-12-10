@@ -7,6 +7,7 @@ package com.cernecommerce.core.domain.model.estoque;
  *   <li>{@link #COMANDA}: {@code comanda.id} (lançamento e estorno na mesa);</li>
  *   <li>{@link #GOODS_RECEIPT}: {@code goods_receipt.id};</li>
  *   <li>{@link #RESERVATION}: {@code stock_reservation.id} (consumo da reserva do marketplace);</li>
+ *   <li>{@link #STOCK_COUNT}: {@code stock_count.id} (ajuste aprovado na revisão da contagem cega);</li>
  *   <li>{@link #TRANSFER}, {@link #PACKAGING}, {@link #MANUAL}: sem id.</li>
  * </ul>
  */
@@ -17,5 +18,7 @@ public enum StockMovementOriginType {
     RESERVATION,
     TRANSFER,
     PACKAGING,
-    MANUAL
+    MANUAL,
+    /** Ajuste aprovado na revisão da contagem cega (V228); {@code id} = a contagem. */
+    STOCK_COUNT
 }

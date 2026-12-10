@@ -148,7 +148,6 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
                     SELECT oi.sku, SUM(oi.quantity) FROM OrderItemEntity oi JOIN oi.order o
                     WHERE oi.sku IN :skus AND o.warehouseCode = :wh AND o.status IN :paid
                       AND o.createdAt >= :from AND o.createdAt <= :to
-                    """ + VendaTeste.JPQL_O + """
                     GROUP BY oi.sku
                     """, Object[].class).setParameter("skus", chunk).setParameter("wh", warehouseCode)
                     .setParameter("paid", PAID).setParameter("from", from).setParameter("to", to).getResultList()) {
@@ -157,7 +156,6 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
             for (Object[] r : em.createQuery("""
                     SELECT oi.sku, MAX(o.createdAt) FROM OrderItemEntity oi JOIN oi.order o
                     WHERE oi.sku IN :skus AND o.warehouseCode = :wh AND o.status IN :paid
-                    """ + VendaTeste.JPQL_O + """
                     GROUP BY oi.sku
                     """, Object[].class).setParameter("skus", chunk).setParameter("wh", warehouseCode)
                     .setParameter("paid", PAID).getResultList()) {
@@ -225,7 +223,6 @@ public class SalesAnalyticsRepositoryImpl implements SalesAnalyticsRepository {
     private static String orderFilter(String alias, String channel, String warehouseCode) {
         StringBuilder sb = new StringBuilder(alias + ".status IN :paid AND " + alias + ".createdAt >= :from AND "
                 + alias + ".createdAt <= :to");
-        sb.append(VendaTeste.jpql(alias));
         if (channel != null) {
             sb.append(" AND ").append(alias).append(".channel = :channel");
         }

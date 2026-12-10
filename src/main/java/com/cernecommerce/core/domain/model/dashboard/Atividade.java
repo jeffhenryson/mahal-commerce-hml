@@ -188,8 +188,8 @@ public final class Atividade {
                     decimal(e.detalhe("after")), e.quando(), "/app/vendas/marcados", 1);
             case "PRODUCT_TEST_FLAG_CHANGED" -> new Item(Tipo.PRODUTO_TESTE, "science",
                     (e.produto() == null ? "Produto" : e.produto())
-                            + ("true".equals(e.detalhe("testProduct")) ? " marcado como Produto teste — sai dos indicadores"
-                                    : " voltou para os indicadores (deixou de ser Produto teste)"),
+                            + ("true".equals(e.detalhe("testProduct")) ? " entrou em teste"
+                                    : " saiu do teste"),
                     null, e.quando(), "/app/estoque/produtos", 1);
             default -> new Item(Tipo.OUTRO, "info", "Alteração registrada", null, e.quando(), null, 1);
         };

@@ -77,6 +77,24 @@ public class ProductDTOConverter {
                 request.getOriginalPrice(), request.getCauseAmount());
     }
 
+    /** Item da lista do catálogo no servidor: o produto e os campos calculados (PROMPT_BACKEND_CATALOGO_LISTA §2). */
+    public ProductResponseDTO toResponse(com.cernecommerce.core.domain.model.estoque.CatalogoItem item) {
+        ProductResponseDTO dto = toResponse(item.product());
+        com.cernecommerce.core.domain.model.estoque.CatalogoMetricas m = item.metricas();
+        dto.setTestProduct(m.testProduct());
+        dto.setEstoqueAtual(m.estoqueAtual());
+        dto.setVendidosPeriodo(m.vendidosPeriodo());
+        dto.setVendidosPeriodoAnterior(m.vendidosPeriodoAnterior());
+        dto.setFaturamentoPeriodo(m.faturamentoPeriodo());
+        dto.setUltimaVendaEm(m.ultimaVendaEm());
+        dto.setCoberturaDias(m.coberturaDias());
+        dto.setLucroUnidade(m.lucroUnidade());
+        dto.setValorEstoque(m.valorEstoque());
+        dto.setCreatedAt(m.createdAt());
+        dto.setUpdatedAt(m.updatedAt());
+        return dto;
+    }
+
     public ProductResponseDTO toResponse(Product product) {
         ProductResponseDTO dto = new ProductResponseDTO();
         dto.setId(product.id());

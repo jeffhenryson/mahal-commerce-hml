@@ -71,7 +71,21 @@ public class OrderReportService implements OrderReportUseCase {
         if (limit < 1 || limit > 50) {
             throw new InvalidReportPeriodException("limit deve estar entre 1 e 50");
         }
-        return orderReportRepository.summarizeMargin(channel, warehouseCode, from, to, limit);
+        MarginSummary resumo = orderReportRepository.summarizeMargin(channel, warehouseCode, from, to, limit);
+        if (resumo == null || resumo.topProductsByMargin() == null || resumo.topProductsByMargin().isEmpty()) {
+            return resumo;
+        }
+        Map<String, TopSeller.CatalogInfo> catalogo = orderReportRepository.catalogInfo(
+                resumo.topProductsByMargin().stream().map(MarginSummary.MarginByProduct::sku).toList());
+        if (catalogo == null || catalogo.values().stream().noneMatch(TopSeller.CatalogInfo::testProduct)) {
+            return resumo;
+        }
+        return resumo.withTopProductsByMargin(resumo.topProductsByMargin().stream()
+                .map(m -> {
+                    TopSeller.CatalogInfo info = catalogo.get(m.sku());
+                    return new MarginSummary.MarginByProduct(m.sku(), m.productName(), m.quantitySold(), m.margin(),
+                            info != null && info.testProduct());
+                }).toList());
     }
 
     @Override
@@ -118,7 +132,7 @@ public class OrderReportService implements OrderReportUseCase {
                     comEstoque && info != null ? info.stock() : null,
                     comEstoque && info != null ? info.minStock() : null,
                     comEstoque && info != null ? info.criticalStock() : null,
-                    posicaoAnterior.get(p.sku())));
+                    posicaoAnterior.get(p.sku()), info != null && info.testProduct()));
         }
         return out;
     }

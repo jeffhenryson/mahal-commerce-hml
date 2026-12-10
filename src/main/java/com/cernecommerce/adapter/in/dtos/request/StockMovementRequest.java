@@ -56,4 +56,8 @@ public class StockMovementRequest {
      */
     @DecimalMin(value = "0.0", inclusive = false)
     private BigDecimal unitCost;
+
+    /** V224 — só na ENTRADA de SKU controlado por caixas: caixas fechadas e soltas. Ausente = tudo solto. */
+    @jakarta.validation.Valid
+    private BoxCompositionRequest boxComposition;
 }

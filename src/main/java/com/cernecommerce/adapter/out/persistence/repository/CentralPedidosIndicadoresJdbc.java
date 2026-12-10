@@ -32,7 +32,7 @@ public class CentralPedidosIndicadoresJdbc implements CentralPedidosIndicadoresQ
 
     @Override
     public List<TotaisCanal> receitaPorCanal(Instant de, Instant ate) {
-        return totaisPorCanal("o.status IN " + STATUS_RECEITA + VendaTeste.sql("o.id"), de, ate);
+        return totaisPorCanal("o.status IN " + STATUS_RECEITA, de, ate);
     }
 
     @Override

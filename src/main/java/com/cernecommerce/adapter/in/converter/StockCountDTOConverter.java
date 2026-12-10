@@ -33,4 +33,35 @@ public class StockCountDTOConverter {
         dto.setLotCode(item.lotCode());
         return dto;
     }
+
+    /** V225 — acrescenta o cabeçalho da contagem (número, cega, escopo, divisão, pausa, envio). */
+    public StockCountResponseDTO comCabecalho(StockCountResponseDTO dto,
+            com.cernecommerce.core.domain.model.estoque.contagem.ContagemCega c) {
+        if (dto == null || c == null) {
+            return dto;
+        }
+        dto.setStatus(c.status().name());
+        dto.setDisplayNumber(c.displayNumber());
+        dto.setBlind(c.blind());
+        dto.setSnapshotAt(c.snapshotAt());
+        dto.setPausedAt(c.pausedAt());
+        dto.setSubmittedAt(c.submittedAt());
+        dto.setSplit(c.split());
+        dto.setScope(new StockCountResponseDTO.Scope(c.scope().categories(), c.scope().brands(),
+                c.scope().onlyLastDiff()));
+        dto.setAssignments(c.assignments().stream()
+                .map(a -> new StockCountResponseDTO.Assignment(a.username(), a.categories())).toList());
+        return dto;
+    }
+
+    /** V225 — só o cabeçalho (sem itens): o que quem conta recebe. */
+    public StockCountResponseDTO doCabecalho(com.cernecommerce.core.domain.model.estoque.contagem.ContagemCega c,
+            String warehouseCode) {
+        StockCountResponseDTO dto = new StockCountResponseDTO();
+        dto.setId(c.id());
+        dto.setWarehouseCode(warehouseCode);
+        dto.setUsername(c.startedBy());
+        dto.setCreatedAt(c.createdAt());
+        return comCabecalho(dto, c);
+    }
 }

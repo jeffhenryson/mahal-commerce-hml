@@ -3,11 +3,14 @@ package com.cernecommerce.core.service;
 import com.cernecommerce.core.domain.model.dashboard.Atencao;
 import com.cernecommerce.core.domain.model.dashboard.Atividade;
 import com.cernecommerce.core.domain.model.estoque.ReorderAlertCounts;
+import com.cernecommerce.core.domain.model.estoque.teste.TesteVeredito;
+import com.cernecommerce.core.domain.model.estoque.teste.TesteVisoes;
 import com.cernecommerce.core.ports.in.DashboardUseCase;
 import com.cernecommerce.core.ports.out.dashboard.DashboardRepository;
 import com.cernecommerce.core.ports.out.estoque.ReorderPointRepository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,15 +37,27 @@ public class DashboardService implements DashboardUseCase {
 
     private final DashboardRepository repository;
     private final ReorderPointRepository reorderPointRepository;
+    /** V222 — testes de produto esperando decisão; nulo desliga o item. */
+    private final com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase;
+    /** Contagens aguardando aprovação; nulo desliga o item. */
+    private final com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase;
     private final Clock clock;
 
     public DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository) {
-        this(repository, reorderPointRepository, Clock.systemUTC());
+        this(repository, reorderPointRepository, null, null, Clock.systemUTC());
     }
 
     DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository, Clock clock) {
+        this(repository, reorderPointRepository, null, null, clock);
+    }
+
+    public DashboardService(DashboardRepository repository, ReorderPointRepository reorderPointRepository,
+            com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase,
+            com.cernecommerce.core.ports.in.ContagemCegaUseCase contagemCegaUseCase, Clock clock) {
         this.repository = repository;
         this.reorderPointRepository = reorderPointRepository;
+        this.produtoTesteUseCase = produtoTesteUseCase;
+        this.contagemCegaUseCase = contagemCegaUseCase;
         this.clock = clock;
     }
 
@@ -59,7 +74,7 @@ public class DashboardService implements DashboardUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Atencao.Item> atencao() {
+    public List<Atencao.Item> atencao(boolean gerenteDeEstoque) {
         Instant agora = Instant.now(clock);
         List<Atencao.Item> itens = new ArrayList<>();
 
@@ -133,7 +148,48 @@ public class DashboardService implements DashboardUseCase {
                     "O mais antigo há " + minutos + " min", parados.quantidade(), null, "/app/central-pedidos/app",
                     "Atender"));
         }
+
+        // V222 — um item por teste de produto esperando decisão; some depois da decisão.
+        if (produtoTesteUseCase != null) {
+            for (TesteVisoes.Aviso aviso : produtoTesteUseCase.avisosParaDecidir()) {
+                String link = "/app/estoque/em-teste/" + aviso.sku();
+                itens.add(new Atencao.Item(Atencao.Tipo.PRODUTO_TESTE, Atencao.Nivel.ALERTA, "science", aviso.titulo(),
+                        aviso.detalhe(), null, null, link, "Ver teste", List.of(
+                                new Atencao.Acao(rotulo(aviso.sugerido()), link + "?decidir=" + aviso.sugerido().name()),
+                                new Atencao.Acao("Ver teste", link))));
+            }
+        }
+
+        // Uma por contagem enviada; a diferença aparece no detalhe, então só para quem pode ver a revisão.
+        if (gerenteDeEstoque && contagemCegaUseCase != null) {
+            contagemCegaUseCase.aguardandoAprovacao().forEach(c -> itens.add(contagem(c)));
+        }
         return Atencao.ordenar(itens);
+    }
+
+    private static Atencao.Item contagem(com.cernecommerce.core.ports.in.ContagemCegaUseCase.AguardandoAprovacao c) {
+        int diferencas = c.totals().withDiff();
+        String detalhe = diferencas == 0 ? "Sem diferenças"
+                : (diferencas == 1 ? "1 diferença" : diferencas + " diferenças") + " · "
+                        + comSinal(c.totals().diffCost()) + " (custo)";
+        return new Atencao.Item(Atencao.Tipo.CONTAGEM_REVISAO,
+                c.totals().closedBoxesMissing() > 0 ? Atencao.Nivel.PERIGO : Atencao.Nivel.ALERTA, "fact_check",
+                "Contagem #" + (c.displayNumber() == null ? c.id() : c.displayNumber()) + " aguardando aprovação",
+                detalhe, diferencas, c.totals().diffCost(), "/app/estoque/contagem?id=" + c.id(), "Revisar");
+    }
+
+    /** "−R$ 184,30", "+R$ 10,00": o sinal na frente da moeda. */
+    private static String comSinal(BigDecimal valor) {
+        String sinal = valor.signum() < 0 ? "−" : valor.signum() > 0 ? "+" : "";
+        return sinal + Atividade.brl(valor.abs());
+    }
+
+    private static String rotulo(TesteVeredito veredito) {
+        return switch (veredito) {
+            case APROVADO -> "Aprovar";
+            case OBSERVAR -> "Observar";
+            case REPROVADO -> "Reprovar";
+        };
     }
 
     private static String capitalizar(String s) {

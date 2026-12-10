@@ -137,7 +137,6 @@ public class OrderReportRepositoryImpl implements OrderReportRepository {
                             + " IS NOT NULL AND o.status IN :paid AND o.createdAt >= :from AND o.createdAt <= :to"
                             + (channel == null ? "" : " AND o.channel = :channel")
                             + (customerId == null ? "" : " AND o.customerId = :customerId")
-                            + VendaTeste.jpql("o")
                             + " GROUP BY ci." + coluna, Object[].class)
                     .setParameter("paid", CustomerInsightsRepositoryImpl.PAID_STATUSES)
                     .setParameter("from", from).setParameter("to", to);
@@ -191,17 +190,19 @@ public class OrderReportRepositoryImpl implements OrderReportRepository {
             atributos.merge((String) r[0], (String) r[1], (a, b) -> a + " " + b);
         }
         List<Object[]> linhas = new java.util.ArrayList<>(em.createQuery(
-                "SELECT p.sku, p.name, p.imageUrl, p.brand, p.category FROM ProductEntity p WHERE p.sku IN :skus",
+                "SELECT p.sku, p.name, p.imageUrl, p.brand, p.category, p.testProduct FROM ProductEntity p"
+                        + " WHERE p.sku IN :skus",
                 Object[].class).setParameter("skus", lista).getResultList());
-        linhas.addAll(em.createQuery("SELECT v.sku, p.name, COALESCE(v.imageUrl, p.imageUrl), p.brand, p.category "
-                + "FROM ProductVariantEntity v JOIN v.product p WHERE v.sku IN :skus", Object[].class)
+        linhas.addAll(em.createQuery("SELECT v.sku, p.name, COALESCE(v.imageUrl, p.imageUrl), p.brand, p.category, "
+                + "p.testProduct FROM ProductVariantEntity v JOIN v.product p WHERE v.sku IN :skus", Object[].class)
                 .setParameter("skus", lista).getResultList());
         for (Object[] r : linhas) {
             String sku = (String) r[0];
             String nome = atributos.containsKey(sku) ? r[1] + " · " + atributos.get(sku) : (String) r[1];
             BigDecimal[] min = minimo.get(sku);
             out.putIfAbsent(sku, new TopSeller.CatalogInfo(nome, (String) r[2], (String) r[3], (String) r[4],
-                    saldo.get(sku), min == null ? null : min[0], min == null ? null : min[1]));
+                    saldo.get(sku), min == null ? null : min[0], min == null ? null : min[1],
+                    Boolean.TRUE.equals(r[5])));
         }
         return out;
     }

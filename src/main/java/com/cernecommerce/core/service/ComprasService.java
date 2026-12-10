@@ -87,9 +87,15 @@ public class ComprasService implements ComprasUseCase {
             // Sempre a sobrecarga de 10 argumentos (EST-F007/EST-F008 + vínculo de recebimento):
             // para SKU não lote-rastreado ou sem custo conhecido, lotCode/expiryDate/unitCost
             // chegam nulos e o comportamento é idêntico ao overload antigo.
+            String reason = "Recebimento de mercadoria - fornecedor #" + supplierId;
+            if (item.boxComposition() != null) {
+                // V224 — com a composição em caixas: a mesma ENTRADA, e as caixas fechadas criadas junto.
+                estoqueUseCase.adjustStockWithBoxes(item.sku(), warehouseCode, item.quantity(), item.boxComposition(),
+                        reason, username, item.unitCost(), receipt.id());
+                continue;
+            }
             estoqueUseCase.adjustStock(item.sku(), warehouseCode, MovementType.ENTRADA, item.quantity(),
-                    "Recebimento de mercadoria - fornecedor #" + supplierId, username,
-                    item.lotCode(), item.expiryDate(), item.unitCost(), receipt.id());
+                    reason, username, item.lotCode(), item.expiryDate(), item.unitCost(), receipt.id());
         }
 
         return receipt;

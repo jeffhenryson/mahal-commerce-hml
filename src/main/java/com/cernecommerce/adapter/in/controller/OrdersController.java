@@ -252,7 +252,7 @@ public class OrdersController {
             description = "from/to são opcionais: omitidos, considera o histórico completo (sem "
                     + "o teto de 366 dias de /summary — pedir o histórico inteiro é o próprio "
                     + "caso de uso). Mesma regra de pagamento confirmado de /summary: só conta "
-                    + "pedidos PAGO em diante, exceto REEMBOLSADO, e sem vendas de teste (V219). "
+                    + "pedidos PAGO em diante, exceto REEMBOLSADO. "
                     + "Empate desempata pelo outro critério (faturamento ↔ quantidade). "
                     + "Cada item traz também o card do carrossel do Dashboard: tipo, imageUrl, brand, "
                     + "categoryName, estoque/estoqueMinimo/estoqueCritico (aba Produtos) e posicaoAnterior "

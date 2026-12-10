@@ -125,7 +125,8 @@ class StockCountTest {
     void closed_marcaFechadaECarimbaOInstante() {
         StockCount closed = StockCount.open(1L, "gerente").closed();
 
-        assertThat(closed.status()).isEqualTo(StockCountStatus.FECHADA);
+        // V225: FECHADA passou a se chamar APROVADA.
+        assertThat(closed.status()).isEqualTo(StockCountStatus.APROVADA);
         assertThat(closed.isOpen()).isFalse();
         assertThat(closed.closedAt()).isNotNull();
     }

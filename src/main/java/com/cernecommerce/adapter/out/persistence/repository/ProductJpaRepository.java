@@ -67,13 +67,13 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
     // EST-F054: SQL nativo porque archived_at/archived_by são somente leitura no mapeamento
     // (ver ProductEntity). Variações não têm status — seguem o pai.
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(value = "UPDATE product SET status = 'ARQUIVADO', archived_at = :archivedAt, archived_by = :archivedBy "
+    @Query(value = "UPDATE product SET updated_at = CURRENT_TIMESTAMP, status = 'ARQUIVADO', archived_at = :archivedAt, archived_by = :archivedBy "
             + "WHERE sku = :sku", nativeQuery = true)
     int archive(@Param("sku") String sku, @Param("archivedAt") java.time.Instant archivedAt,
             @Param("archivedBy") String archivedBy);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(value = "UPDATE product SET status = 'ATIVO', archived_at = NULL, archived_by = NULL "
+    @Query(value = "UPDATE product SET updated_at = CURRENT_TIMESTAMP, status = 'ATIVO', archived_at = NULL, archived_by = NULL "
             + "WHERE sku = :sku", nativeQuery = true)
     int restore(@Param("sku") String sku);
 
@@ -238,7 +238,7 @@ public interface ProductJpaRepository extends JpaRepository<ProductEntity, Long>
 
     /** V219 — marca/desmarca Produto teste. Nativa porque a coluna é só leitura na entity. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(value = "UPDATE product SET test_product = :testProduct WHERE sku = :sku", nativeQuery = true)
+    @Query(value = "UPDATE product SET updated_at = CURRENT_TIMESTAMP, test_product = :testProduct WHERE sku = :sku", nativeQuery = true)
     int updateTestProduct(@Param("sku") String sku, @Param("testProduct") boolean testProduct);
 
     @Query("SELECT p.testProduct FROM ProductEntity p WHERE p.sku = :sku")

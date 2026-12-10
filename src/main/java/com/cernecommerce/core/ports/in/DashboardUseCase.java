@@ -11,6 +11,11 @@ public interface DashboardUseCase {
     /** Atividade recente em frases, já agrupada; no máximo {@code limite} itens. */
     List<Atividade.Item> atividade(int limite);
 
-    /** O que precisa de atenção agora. Vazia = tudo em ordem. */
-    List<Atencao.Item> atencao();
+    /**
+     * O que precisa de atenção agora. Vazia = tudo em ordem.
+     *
+     * @param gerenteDeEstoque inclui as contagens aguardando aprovação. Elas mostram a diferença, que quem conta não
+     *                         pode ver: sem {@code ESTOQUE_STOCK_MANAGE}, passe {@code false}
+     */
+    List<Atencao.Item> atencao(boolean gerenteDeEstoque);
 }

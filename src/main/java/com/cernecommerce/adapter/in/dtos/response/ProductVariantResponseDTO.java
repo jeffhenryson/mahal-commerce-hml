@@ -38,4 +38,10 @@ public class ProductVariantResponseDTO {
 
     /** Herdado do produto base. Nulo = o sessionsPerUnit da lata. */
     private Integer autoReplaceLimit;
+
+    /** V223 — "Controlar por caixas" nesta variação. */
+    private Boolean boxControlled;
+
+    /** V224 — caixas da variação; nulo quando não é controlada por caixas. */
+    private StockBoxResponses.Summary boxSummary;
 }

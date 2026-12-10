@@ -13,7 +13,8 @@ public class NfeImportDTOConverter {
 
     public List<LineOverride> toOverrides(List<NfeLineOverrideRequest> requests) {
         return requests.stream()
-                .map(r -> new LineOverride(r.getItemNumber(), r.getSku(), r.getUnitsPerPackage()))
+                .map(r -> new LineOverride(r.getItemNumber(), r.getSku(), r.getUnitsPerPackage(),
+                        r.getBoxComposition() == null ? null : r.getBoxComposition().toDomain()))
                 .toList();
     }
 

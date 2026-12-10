@@ -38,7 +38,6 @@ public class DashboardRepositoryImpl implements DashboardRepository {
         List<Object[]> linhas = em.createQuery("""
                 SELECT o.id, o.netAmount, o.channel, o.customerId, o.createdAt FROM OrderEntity o
                 WHERE o.status IN :paid AND o.createdAt >= :desde
-                """ + VendaTeste.JPQL_O + """
                 ORDER BY o.createdAt DESC
                 """, Object[].class)
                 .setParameter("paid", CustomerInsightsRepositoryImpl.PAID_STATUSES)

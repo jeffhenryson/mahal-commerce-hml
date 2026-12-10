@@ -109,8 +109,11 @@ public class EstoqueControllerTest {
     /** Campo, e não variável local, desde EST-F025: há teste que verifica o evento publicado. */
     private ApplicationEventPublisher publisher;
 
+    // V225: o balanço antigo (abrir, cancelar) confere ESTOQUE_STOCK_MANAGE no controller.
     private static final UsernamePasswordAuthenticationToken AUTH =
-            new UsernamePasswordAuthenticationToken("admin", null, List.of());
+            new UsernamePasswordAuthenticationToken("admin", null,
+                    List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                            "ESTOQUE_STOCK_MANAGE")));
 
     @BeforeEach
     void setup() {
@@ -2561,7 +2564,7 @@ public class EstoqueControllerTest {
 
     @Test
     void listStockCounts_returns_200_paginated() throws Exception {
-        when(estoqueUseCase.listStockCounts("LOJA-01", 0, 20))
+        when(estoqueUseCase.listStockCounts("LOJA-01", null, 0, 20))
                 .thenReturn(new PageResult<>(List.of(count(StockCountStatus.ABERTA, List.of())), 0, 20, 1L, 1));
 
         mockMvc.perform(get("/estoque/stock-counts").principal(AUTH).param("warehouseCode", "LOJA-01"))

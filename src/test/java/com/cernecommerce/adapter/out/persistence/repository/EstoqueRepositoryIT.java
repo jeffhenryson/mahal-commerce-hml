@@ -1274,7 +1274,7 @@ class EstoqueRepositoryIT {
         flushAndClear();
 
         assertThat(stockCountRepository.findById(aberta.id())).get().satisfies(c -> {
-            assertThat(c.status()).isEqualTo(StockCountStatus.FECHADA);
+            assertThat(c.status()).isEqualTo(StockCountStatus.APROVADA);
             assertThat(c.closedAt()).isNotNull();
             assertThat(c.items()).singleElement().satisfies(item -> {
                 assertThat(item.expectedQuantity()).isEqualByComparingTo("10.000");

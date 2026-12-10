@@ -1,20 +1,20 @@
 package com.cernecommerce.core.domain.model.estoque;
 
 /**
- * Ciclo de vida de um balanço de inventário (EST-F006).
+ * Situação de um balanço de inventário (EST-F006, ampliada na V225 para a contagem cega).
  *
- * <p>Não existe um estado "em contagem" separado de {@link #ABERTA}: uma contagem aberta já está
- * sendo contada, e o estado extra não mudaria nenhuma regra. {@link #CANCELADA}, ao contrário,
- * resolve um caso real — abandonar um balanço sem aplicar ajuste nenhum.</p>
+ * <p>{@code ABERTA} conta; {@code EM_REVISAO} foi enviada e espera o gerente; {@code APROVADA} e {@code PARCIAL}
+ * são os fins com ajuste (todo ou em parte); {@code CANCELADA} não ajusta nada. {@code FECHADA} é o nome antigo de
+ * {@code APROVADA}: a V225 migra as antigas e nada grava mais {@code FECHADA}; fica no enum só para ler linha que
+ * escape da migração.</p>
  */
 public enum StockCountStatus {
-
-    /** Aceita registro de itens contados. Único estado a partir do qual se fecha ou cancela. */
     ABERTA,
-
-    /** Ajustes aplicados ao saldo. Estado terminal: não aceita mais nenhuma alteração. */
-    FECHADA,
-
-    /** Abandonada sem tocar no saldo. Estado terminal; a contagem fica no histórico. */
-    CANCELADA
+    EM_REVISAO,
+    APROVADA,
+    PARCIAL,
+    CANCELADA,
+    /** @deprecated nome antigo de {@link #APROVADA} (antes da V225). */
+    @Deprecated
+    FECHADA
 }

@@ -190,6 +190,8 @@ class HexagonalArchitectureTest {
                 .that().resideInAPackage("..core.service..")
                 .and().areNotInterfaces()
                 .and().areNotAnonymousClasses()
+                // Tipos aninhados (ex.: ProdutoTesteService.Calculo) são auxiliares do service, não services.
+                .and().areTopLevelClasses()
                 .should().implement(
                         com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage("..core.ports.in..")
                                 .or(com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage("..core.ports.out.."))

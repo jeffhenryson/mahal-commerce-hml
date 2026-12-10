@@ -24,7 +24,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
             """)
     BigDecimal sumPromotionDiscount(@Param("channel") String channel, @Param("status") String status,
             @Param("customerId") Long customerId,
@@ -59,7 +58,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt <= :to
               AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
               AND (:kind IS NULL
                    OR (:kind = 'SESSAO' AND (oi.sku LIKE 'SESS-%' OR oi.sku LIKE 'ADIC-%'))
                    OR (:kind = 'PRODUTO' AND oi.sku NOT LIKE 'SESS-%' AND oi.sku NOT LIKE 'ADIC-%'))
@@ -92,7 +90,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt <= :to
               AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
               AND (:kind IS NULL
                    OR (:kind = 'SESSAO' AND (oi.sku LIKE 'SESS-%' OR oi.sku LIKE 'ADIC-%'))
                    OR (:kind = 'PRODUTO' AND oi.sku NOT LIKE 'SESS-%' AND oi.sku NOT LIKE 'ADIC-%'))
@@ -137,7 +134,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
               AND oi.costPrice IS NOT NULL
             """)
     MarginTotalsProjection findMarginTotals(@Param("channel") String channel,
@@ -160,7 +156,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt <= :to
               AND (p.type IS NULL OR p.type <> 'USO_SALAO')
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
               AND oi.costPrice IS NOT NULL
             GROUP BY oi.sku, p.name
             ORDER BY margin DESC
@@ -192,7 +187,6 @@ public interface OrderItemJpaRepository extends JpaRepository<OrderItemEntity, L
               AND o.createdAt >= :from
               AND o.createdAt <= :to
               AND o.status IN ('PAGO','SEPARADO','ENVIADO','ENTREGUE','CONCLUIDO','RESERVADO')
-            """ + VendaTeste.JPQL_O + """
             """)
     PromotionStatsProjection findPromotionStats(@Param("promotionId") Long promotionId,
             @Param("from") Instant from, @Param("to") Instant to);

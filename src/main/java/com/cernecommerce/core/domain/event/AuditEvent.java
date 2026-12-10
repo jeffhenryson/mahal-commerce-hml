@@ -78,8 +78,12 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         // fornecedor de circulação é uma decisão, corrigir a razão social dele é uma digitação.
         SUPPLIER_CREATED, SUPPLIER_UPDATED, SUPPLIER_ACTIVATED, SUPPLIER_DEACTIVATED,
         PRODUCT_UPDATED, PRODUCT_ACTIVATED, PRODUCT_DEACTIVATED, PRODUCT_PRICE_CHANGED,
-        // V219 — Produto teste marcado/desmarcado: muda todos os indicadores, inclusive o passado.
+        // V219/V222 — Produto em teste marcado/desmarcado (abre ou descarta o teste).
         PRODUCT_TEST_FLAG_CHANGED,
+        // V222 — decisão do teste (Aprovar/Observar/Reprovar), troca de início/prazo e a configuração do estoque.
+        PRODUTO_TESTE_DECIDIDO, PRODUTO_TESTE_ALTERADO, ESTOQUE_CONFIG_UPDATED,
+        // V223/V224 — caixas: interruptor "Controlar por caixas" e abertura de caixa (venda, manual).
+        STOCK_BOX_CONTROL_CHANGED, STOCK_BOX_OPENED,
         // EST-F026 — distinto de PRODUCT_DEACTIVATED pela mesma razão que aquele é distinto de
         // PRODUCT_UPDATED: desativar preserva a linha e a trilha, excluir apaga as duas. Só
         // alcançável para rascunho, e é o único evento do módulo cujo objeto não existe mais
@@ -97,7 +101,9 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         QUANTITY_PROMOTION_CREATED, QUANTITY_PROMOTION_UPDATED, QUANTITY_PROMOTION_ACTIVATED,
         QUANTITY_PROMOTION_DEACTIVATED, QUANTITY_PROMOTION_DELETED,
         WAREHOUSE_UPDATED, WAREHOUSE_ACTIVATED, WAREHOUSE_DEACTIVATED,
-        STOCK_COUNT_OPENED, STOCK_COUNT_CLOSED, STOCK_COUNT_CANCELLED, KIT_RECIPE_CHANGED,
+        STOCK_COUNT_OPENED, STOCK_COUNT_CLOSED, STOCK_COUNT_CANCELLED, STOCK_COUNT_PAUSED, STOCK_COUNT_RESUMED,
+        STOCK_COUNT_ASSIGNED, STOCK_COUNT_ITEM_COUNTED, STOCK_COUNT_SUBMITTED, STOCK_COUNT_ITEM_DECIDED,
+        STOCK_COUNT_APPROVED, STOCK_BOX_LOST, STOCK_BOX_CREATED, KIT_RECIPE_CHANGED,
         PRODUCT_LOT_TRACKED_ENABLED, PRODUCT_LOT_TRACKED_DISABLED,
         PRODUCT_IMAGE_UPLOADED,
         CATEGORY_CREATED, CATEGORY_UPDATED, CATEGORY_ACTIVATED, CATEGORY_DEACTIVATED, CATEGORY_MERGED,

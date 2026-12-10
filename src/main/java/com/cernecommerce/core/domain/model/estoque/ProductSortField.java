@@ -11,5 +11,23 @@ package com.cernecommerce.core.domain.model.estoque;
 public enum ProductSortField {
     ID,
     NAME,
-    SALE_PRICE
+    SALE_PRICE,
+    // Catálogo › lista no servidor (PROMPT_BACKEND_CATALOGO_LISTA): só a consulta do catálogo
+    // (CatalogoListaQuery) ordena por estes, porque dependem de preço calculado, saldo e vendas.
+    PRECO_CUSTO,
+    MARGEM_PERCENT,
+    LUCRO_UNIDADE,
+    ESTOQUE,
+    VALOR_ESTOQUE,
+    COBERTURA_DIAS,
+    VENDIDOS_PERIODO,
+    FATURAMENTO_PERIODO,
+    ULTIMA_VENDA,
+    CREATED_AT,
+    UPDATED_AT;
+
+    /** Os três de sempre, que a listagem JPA ({@code ProductRepository.findAll}) sabe ordenar. */
+    public boolean basico() {
+        return this == ID || this == NAME || this == SALE_PRICE;
+    }
 }

@@ -16,7 +16,7 @@ import java.time.LocalDate;
  *        ponderado do SKU. {@code null} quando o custo não é conhecido no momento do recebimento.
  */
 public record GoodsReceiptItem(String sku, BigDecimal quantity, String lotCode, LocalDate expiryDate,
-        BigDecimal unitCost) {
+        BigDecimal unitCost, com.cernecommerce.core.domain.model.estoque.caixa.BoxComposition boxComposition) {
 
     public GoodsReceiptItem {
         if (sku == null || sku.isBlank()) {
@@ -25,6 +25,12 @@ public record GoodsReceiptItem(String sku, BigDecimal quantity, String lotCode, 
         if (quantity == null || quantity.signum() <= 0) {
             throw new IllegalArgumentException("quantity deve ser maior que zero");
         }
+    }
+
+    /** Item sem composição em caixas (V224): tudo entra solto. */
+    public GoodsReceiptItem(String sku, BigDecimal quantity, String lotCode, LocalDate expiryDate,
+            BigDecimal unitCost) {
+        this(sku, quantity, lotCode, expiryDate, unitCost, null);
     }
 
     /** Item sem lote nem custo — SKU não lote-rastreado, custo desconhecido. */

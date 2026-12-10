@@ -25,4 +25,8 @@ public class GoodsReceiptItemRequest {
     /** Custo unitário do recebimento (EST-F007), opcional — alimenta o custo médio ponderado. */
     @DecimalMin(value = "0.0", inclusive = false)
     private BigDecimal unitCost;
+
+    /** V224 — só na ENTRADA de SKU controlado por caixas: caixas fechadas e soltas. Ausente = tudo solto. */
+    @jakarta.validation.Valid
+    private BoxCompositionRequest boxComposition;
 }

@@ -21,4 +21,21 @@ public class StockCountResponseDTO {
     /** Preenchido no fechamento ou no cancelamento. */
     private Instant closedAt;
     private List<StockCountItemResponseDTO> items;
+
+    // ── V225 contagem cega ────────────────────────────────────────────────────────────────────
+    /** O "#12" da loja. */
+    private Integer displayNumber;
+    private Boolean blind;
+    private Instant snapshotAt;
+    private Instant pausedAt;
+    private Instant submittedAt;
+    private Scope scope;
+    private Boolean split;
+    private List<Assignment> assignments;
+
+    public record Scope(List<Long> categories, List<Long> brands, boolean onlyLastDiff) {
+    }
+
+    public record Assignment(String username, List<Long> categories) {
+    }
 }

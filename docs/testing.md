@@ -6,7 +6,7 @@
 |-----------|-----------|----------------------|
 | Unit tests | ~59 | JUnit 5 + Mockito |
 | Integration tests (`*IT`) | 20 | JUnit 5 + Spring Boot Test + MockMvc |
-| Testcontainers (PostgreSQL real) | 2 | Testcontainers + `@EnabledIfEnvironmentVariable` |
+| Testcontainers (PostgreSQL real) | 3 | Testcontainers + `@EnabledIfEnvironmentVariable` |
 | ArchUnit (regras arquiteturais) | 1 | ArchUnit |
 | Coleções Postman (API rodando) | 1 por módulo | Postman / newman |
 
@@ -187,6 +187,9 @@ Sobem o contexto Spring completo com MockMvc contra H2 in-memory (perfil `dev`),
 | `OfflineSaleFlowIT` | PDV-F043 ponta a ponta, sem `@Transactional` de classe (cada venda do lote na sua transação): uma entra e outra é recusada por estoque, o fechamento é barrado, entrada + retry liberam; e reenvio da mesma venda volta `DUPLICATE` |
 | `OfflineSaleConcurrencyIT` | Race condition (PDV-F043): 5 threads registram a venda com a mesma `clientSaleId` — um pedido só, uma baixa de estoque; o índice único reverte as outras |
 | `PackagingBreakIT` | EST-F032 ponta a ponta pela venda do PDV (`@Transactional`): quebra de maço e de carteira em cascata, falha quando a cadeia não cobre, leitura da cadeia com disponível |
+| `ContagemCegaIT` | EST-F064 pela HTTP com Spring Security (`@Transactional`, H2; o MockMvc roda na thread do teste): toda resposta para quem só tem `ESTOQUE_PRODUCT_READ` é varrida atrás de `expected`/`difference`/`diff`/`salesDuring` (QA 5); venda entre o início e a contagem já descontada (QA 3); recontagem automática; pausa/retomada e `/next` (QA 2); bip; progresso; envio → `EM_REVISAO`; caixas comparando fechadas e soltas; sobreposição 409 com `countId`/`displayNumber`; `/close` 409 `USE_APPROVE`; balanço antigo 403 sem `STOCK_MANAGE`. Fatia C: QA 4 (uma fechada a menos → `CAIXA_FECHADA_FALTANDO` → aprovar com `SUMICO` marca a caixa mais recente `PERDIDA`, saldo cai o valor dela, movimento com origem `STOCK_COUNT`, `CAIXA_PERDIDA` nos movimentos, 409 depois de aprovada); revisão e aprovação 403 para quem só conta; cigarro de ponta a ponta (bip do maço abre o item do modelo, `packaging`, ajuste nível a nível); recontagem pedida para outra pessoa, que a vê primeiro no `/next`, e a contagem volta sozinha a `EM_REVISAO`. Fatia D: `CONTAGEM_REVISAO` em `/dashboard/atencao` só para quem tem `ESTOQUE_STOCK_MANAGE` (some depois de aprovada); `export`, `last-by-category` e `/estoque/losses` 403 para quem só conta |
+| `PerdasIT` | EST-F064, fatia D, a partir de contagens de verdade (`@Transactional`, H2): caixa sumida vira perda e caixa perdida, filtro de período e depósito, `ERRO_CONTAGEM` fora, segunda contagem dividida entre os operadores com caixa aberto no intervalo |
+| `CaixasIT` | EST-F063 ponta a ponta no `EstoqueService` (`@Transactional`, H2): entrada 12+12+8, venda de 1 abre a caixa mais antiga e recebe o pedido em `assignMovementOrigin` (QA 1), devolução volta solta, `AJUSTE` recusado, composição que não fecha, desligar esvazia as caixas sem mexer no saldo, abrir a mais antiga à mão |
 | `OpenPackageConcurrencyIT` | Race condition (EST-C025): 8 threads chamam `consumeSession` na mesma lata já aberta — os 8 usos são registrados (a trava pessimista de `findOpenForUpdate` serializa as escritas; nenhuma falha) e o saldo não muda |
 | `VerifyEmailConcurrencyIT` | Race condition: duas requisições simultâneas com o mesmo código ativam a conta exatamente uma vez (valida o `markAsUsed()` atômico via CAS) |
 | `RoleCacheEvictionIT` | Sobe o `CacheManager` real: popula o cache de `userDetails` via `CustomUserDetailsService.loadUserByUsername`, chama `RoleService.assignPermission`/`removePermission` e confirma que o próximo load já reflete a nova/removida authority sem esperar o TTL (C003) |
@@ -208,7 +211,9 @@ Sobem o contexto Spring completo com MockMvc contra H2 in-memory (perfil `dev`),
 
 ### Testcontainers (PostgreSQL real)
 
-Duas classes sobem um container PostgreSQL real via Testcontainers: `AuthFlowPostgresIT` (gated por `@EnabledIfEnvironmentVariable`) e `RefreshTokenServiceTest` (`@Testcontainers` + `@Container` com `postgres:16-alpine`).
+Três classes sobem um container PostgreSQL real via Testcontainers: `AuthFlowPostgresIT` e `CatalogoListaPostgresIT` (gated por `@EnabledIfEnvironmentVariable`) e `RefreshTokenServiceTest` (`@Testcontainers` + `@Container` com `postgres:16-alpine`).
+
+`CatalogoListaPostgresIT` (EST-F061) sobe V220/V221 e roda o SQL de `CatalogoListaJdbc` com todos os filtros e cada ordenação — o H2 aceita coisas que o Postgres recusa, como parâmetro nulo sem tipo.
 
 `AuthFlowPostgresIT` valida que:
 - As migrations Flyway executam sem erro contra PostgreSQL (não apenas H2)
@@ -278,7 +283,7 @@ Testes que validam comportamento de autorização independentemente do fluxo de 
 - `adapter/in.controller` não acessa `adapter/out` (e vice-versa)
 - `adapter/in.controller` não acessa `core/ports/out` diretamente (rule scoped a controllers — `adapter/in/sse/` pode implementar ports de saída)
 - `adapter/` não acessa `core/service/` — sempre via interfaces dos ports
-- Services implementam apenas interfaces de `core/ports/in` ou `core/ports/out`
+- Services implementam apenas interfaces de `core/ports/in` ou `core/ports/out` — só classes de topo: tipo aninhado de service (ex.: o `private record Calculo` de `ProdutoTesteService`) é auxiliar e fica fora da regra
 - Classes de `adapter/in/dtos` não podem ser referenciadas em `core/service` (isolamento de DTO)
 - `infra/notification` não importa `adapter/in/dtos` — listeners não usam DTOs de resposta HTTP
 - `adapter/in/controller` não importa `infra/notification` — controllers usam `NotificationSsePort` (port), não o registry concreto

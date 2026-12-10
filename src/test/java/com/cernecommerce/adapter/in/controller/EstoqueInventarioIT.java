@@ -125,7 +125,7 @@ class EstoqueInventarioIT {
         mvc.perform(post("/estoque/stock-counts/" + countId + "/close")
                 .with(user("gerente").authorities(ROLE_ADMIN, STOCK_MANAGE)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("FECHADA"))
+                .andExpect(jsonPath("$.status").value("APROVADA"))
                 .andExpect(jsonPath("$.closedAt").isNotEmpty())
                 .andExpect(jsonPath("$.warehouseCode").value(code));
 

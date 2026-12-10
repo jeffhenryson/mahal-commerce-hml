@@ -63,7 +63,7 @@ public interface SalesAnalyticsUseCase {
 
     /**
      * Histórico meta × alcançado, um item por mês de {@code from} a {@code to} (no máximo
-     * {@code MAX_MESES_HISTORICO}), mesma regra de receita do progresso (dia comercial, sem vendas de teste).
+     * {@code MAX_MESES_HISTORICO}), mesma regra de receita do progresso (dia comercial).
      * Mês futuro vem com zero e {@code partial = false}; o corrente, {@code partial = true}.
      *
      * @throws com.cernecommerce.core.domain.exception.pedido.InvalidReportPeriodException {@code from > to} ou

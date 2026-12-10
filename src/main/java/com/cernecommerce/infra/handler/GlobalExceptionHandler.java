@@ -1855,6 +1855,138 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.NOT_FOUND, ex.getMessage(), "SALES_GOAL_NOT_FOUND", req);
     }
 
+    /** Produtos em teste (V222): campo da decisão, do PATCH ou da configuração ausente ou inválido. */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidProdutoTesteException.class)
+    public ResponseEntity<ApiError> handleInvalidProdutoTeste(
+            com.cernecommerce.core.domain.exception.estoque.InvalidProdutoTesteException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_PRODUTO_TESTE", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.ProdutoTesteNotFoundException.class)
+    public ResponseEntity<ApiError> handleProdutoTesteNotFound(
+            com.cernecommerce.core.domain.exception.estoque.ProdutoTesteNotFoundException ex, HttpServletRequest req) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage(), "PRODUTO_TESTE_NOT_FOUND", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.ProdutoTesteJaDecididoException.class)
+    public ResponseEntity<ApiError> handleProdutoTesteJaDecidido(
+            com.cernecommerce.core.domain.exception.estoque.ProdutoTesteJaDecididoException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "PRODUTO_TESTE_DECIDIDO", req);
+    }
+
+    // ── Contagem cega (V225–V227, PROMPT_BACKEND_CAIXAS_CONTAGEM §2) ──────────────────────────
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.StockCountScopeOverlapException.class)
+    public ResponseEntity<StockCountScopeOverlapError> handleStockCountScopeOverlap(
+            com.cernecommerce.core.domain.exception.estoque.StockCountScopeOverlapException ex, HttpServletRequest req) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new StockCountScopeOverlapError(ex.getMessage(),
+                "STOCK_COUNT_SCOPE_OVERLAP", Instant.now(), req.getRequestURI(), MDC.get("traceId"),
+                ex.getCountId(), ex.getDisplayNumber()));
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.CategoryTakenException.class)
+    public ResponseEntity<CategoryTakenError> handleCategoryTaken(
+            com.cernecommerce.core.domain.exception.estoque.CategoryTakenException ex, HttpServletRequest req) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new CategoryTakenError(ex.getMessage(),
+                "CATEGORY_TAKEN", Instant.now(), req.getRequestURI(), MDC.get("traceId"), ex.getCategories()));
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.CountItemNotInScopeException.class)
+    public ResponseEntity<ApiError> handleCountItemNotInScope(
+            com.cernecommerce.core.domain.exception.estoque.CountItemNotInScopeException ex, HttpServletRequest req) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage(), "NOT_IN_SCOPE", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidCountItemException.class)
+    public ResponseEntity<ApiError> handleInvalidCountItem(
+            com.cernecommerce.core.domain.exception.estoque.InvalidCountItemException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_COUNT_ITEM", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.EmptyCountScopeException.class)
+    public ResponseEntity<ApiError> handleEmptyCountScope(
+            com.cernecommerce.core.domain.exception.estoque.EmptyCountScopeException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "STOCK_COUNT_EMPTY_SCOPE", req);
+    }
+
+    /** {@code USE_APPROVE} no /close, {@code USE_PUT} no POST /items, {@code USE_BLIND_CANCEL} no cancelamento interno. */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BlindStockCountException.class)
+    public ResponseEntity<ApiError> handleBlindStockCount(
+            com.cernecommerce.core.domain.exception.estoque.BlindStockCountException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), ex.code(), req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidCountDecisionException.class)
+    public ResponseEntity<ApiError> handleInvalidCountDecision(
+            com.cernecommerce.core.domain.exception.estoque.InvalidCountDecisionException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_COUNT_DECISION", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.CountItemAlreadyApprovedException.class)
+    public ResponseEntity<ApiError> handleCountItemAlreadyApproved(
+            com.cernecommerce.core.domain.exception.estoque.CountItemAlreadyApprovedException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "COUNT_ITEM_ALREADY_APPROVED", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.StockCountCancelForbiddenException.class)
+    public ResponseEntity<ApiError> handleStockCountCancelForbidden(
+            com.cernecommerce.core.domain.exception.estoque.StockCountCancelForbiddenException ex, HttpServletRequest req) {
+        return error(HttpStatus.FORBIDDEN, ex.getMessage(), "STOCK_COUNT_CANCEL_FORBIDDEN", req);
+    }
+
+    // ── Caixas (V223/V224, PROMPT_BACKEND_CAIXAS_CONTAGEM §1) ──────────────────────────────────
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BoxControlNotAllowedException.class)
+    public ResponseEntity<BoxControlNotAllowedError> handleBoxControlNotAllowed(
+            com.cernecommerce.core.domain.exception.estoque.BoxControlNotAllowedException ex, HttpServletRequest req) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(new BoxControlNotAllowedError(
+                ex.getMessage(), "BOX_CONTROL_NOT_ALLOWED", Instant.now(), req.getRequestURI(), MDC.get("traceId"),
+                ex.getReason()));
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BoxControlDisabledException.class)
+    public ResponseEntity<ApiError> handleBoxControlDisabled(
+            com.cernecommerce.core.domain.exception.estoque.BoxControlDisabledException ex, HttpServletRequest req) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), "BOX_CONTROL_DISABLED", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BoxControlledAbsoluteAdjustException.class)
+    public ResponseEntity<ApiError> handleBoxControlledAbsoluteAdjust(
+            com.cernecommerce.core.domain.exception.estoque.BoxControlledAbsoluteAdjustException ex, HttpServletRequest req) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), "BOX_CONTROLLED_ABSOLUTE_ADJUST", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BoxCompositionMismatchException.class)
+    public ResponseEntity<ApiError> handleBoxCompositionMismatch(
+            com.cernecommerce.core.domain.exception.estoque.BoxCompositionMismatchException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "BOX_COMPOSITION_MISMATCH", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.BoxNotClosedException.class)
+    public ResponseEntity<ApiError> handleBoxNotClosed(
+            com.cernecommerce.core.domain.exception.estoque.BoxNotClosedException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "BOX_NOT_CLOSED", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.NoClosedBoxException.class)
+    public ResponseEntity<ApiError> handleNoClosedBox(
+            com.cernecommerce.core.domain.exception.estoque.NoClosedBoxException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "NO_CLOSED_BOX", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.StockBoxNotFoundException.class)
+    public ResponseEntity<ApiError> handleStockBoxNotFound(
+            com.cernecommerce.core.domain.exception.estoque.StockBoxNotFoundException ex, HttpServletRequest req) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage(), "STOCK_BOX_NOT_FOUND", req);
+    }
+
+    /** Lista do catálogo no servidor: filtro que não dá para entender (PROMPT_BACKEND_CATALOGO_LISTA §1.3). */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException.class)
+    public ResponseEntity<ApiError> handleInvalidCatalogFilter(
+            com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_FILTER", req);
+    }
+
     @ExceptionHandler(com.cernecommerce.core.domain.exception.ecommerce.CentralPedidosQueryException.class)
     public ResponseEntity<ApiError> handleCentralPedidosQuery(
             com.cernecommerce.core.domain.exception.ecommerce.CentralPedidosQueryException ex, HttpServletRequest req) {

@@ -190,7 +190,7 @@ public class SalesAnalyticsController {
             description = "Um item por mês de `de` a `ate` (yyyy-MM, inclusive, no máximo 24 meses). `goal` e "
                     + "`stretchGoal` são os que valiam **naquele** mês; nulos = \"sem meta\" (nunca zero). "
                     + "`revenue`, `orders`, `averageTicket` e `bestDay` seguem a regra do progresso: dia comercial "
-                    + "(virada da V218), pedidos pagos, sem vendas de teste (V219). `partial` = mês corrente. "
+                    + "(virada da V218), pedidos pagos. `partial` = mês corrente. "
                     + "Mês futuro vem zerado.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),

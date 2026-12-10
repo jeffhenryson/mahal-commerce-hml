@@ -2822,7 +2822,7 @@ class EstoqueServiceTest {
 
         StockCount closed = estoqueService.closeStockCount(50L, "gerente");
 
-        assertThat(closed.status()).isEqualTo(StockCountStatus.FECHADA);
+        assertThat(closed.status()).isEqualTo(StockCountStatus.APROVADA);
         assertThat(closed.closedAt()).isNotNull();
         assertThat(closed.items()).extracting(StockCountItem::sku, StockCountItem::expectedQuantity,
                         StockCountItem::difference)
@@ -2926,7 +2926,7 @@ class EstoqueServiceTest {
         when(stockCountRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         assertThat(estoqueService.closeStockCount(50L, "gerente").status())
-                .isEqualTo(StockCountStatus.FECHADA);
+                .isEqualTo(StockCountStatus.APROVADA);
 
         verify(stockMovementRepository, never()).save(any());
     }

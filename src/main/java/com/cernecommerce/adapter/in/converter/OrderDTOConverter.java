@@ -485,6 +485,7 @@ public class OrderDTOConverter {
             dto.setEstoqueMinimo(t.minStock());
             dto.setEstoqueCritico(t.criticalStock());
             dto.setPosicaoAnterior(t.previousPosition());
+            dto.setTestProduct(t.testProduct());
             return dto;
         }).toList();
     }
@@ -520,6 +521,7 @@ public class OrderDTOConverter {
         dto.setProductName(product.productName());
         dto.setQuantitySold(product.quantitySold());
         dto.setMargin(product.margin());
+        dto.setTestProduct(product.testProduct());
         return dto;
     }
 }

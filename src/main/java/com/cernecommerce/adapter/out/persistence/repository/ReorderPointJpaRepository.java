@@ -15,13 +15,17 @@ public interface ReorderPointJpaRepository extends JpaRepository<ReorderPointEnt
     Optional<ReorderPointEntity> findBySkuAndWarehouseId(String sku, Long warehouseId);
 
     // EST-F054 — só ponto de produto publicado: rascunho e arquivado não são reposição. Mesma regra
-    // de countAlertsRaw, para a tela de Alertas e o resumo continuarem batendo (EST-C019).
+    // de countAlertsRaw, para a tela de Alertas e o resumo continuarem batendo (EST-C019). V222 — produto
+    // em teste também fica fora: dispensa o mínimo até a decisão.
     @Query(value = """
             SELECT rp FROM ReorderPointEntity rp
             WHERE rp.warehouseId = :warehouseId
               AND NOT EXISTS (SELECT 1 FROM ProductEntity p WHERE p.sku = rp.sku AND p.status <> 'ATIVO')
               AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity v
                               WHERE v.sku = rp.sku AND v.product.status <> 'ATIVO')
+              AND NOT EXISTS (SELECT 1 FROM ProductEntity pt WHERE pt.sku = rp.sku AND pt.testProduct = true)
+              AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity vt
+                              WHERE vt.sku = rp.sku AND vt.product.testProduct = true)
             ORDER BY rp.sku ASC
             """,
             countQuery = """
@@ -30,6 +34,9 @@ public interface ReorderPointJpaRepository extends JpaRepository<ReorderPointEnt
               AND NOT EXISTS (SELECT 1 FROM ProductEntity p WHERE p.sku = rp.sku AND p.status <> 'ATIVO')
               AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity v
                               WHERE v.sku = rp.sku AND v.product.status <> 'ATIVO')
+              AND NOT EXISTS (SELECT 1 FROM ProductEntity pt WHERE pt.sku = rp.sku AND pt.testProduct = true)
+              AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity vt
+                              WHERE vt.sku = rp.sku AND vt.product.testProduct = true)
             """)
     Page<ReorderPointEntity> findPublishedByWarehouseId(@Param("warehouseId") Long warehouseId, Pageable pageable);
 
@@ -55,6 +62,8 @@ public interface ReorderPointJpaRepository extends JpaRepository<ReorderPointEnt
     //
     // EST-F054 — produto rascunho ou arquivado também fica fora (ver findPublishedByWarehouseId).
     //
+    // V222 — produto em teste (e as variações dele) também: ele dispensa o mínimo até a decisão do teste.
+    //
     // O cálculo do crítico padrão duplica ReorderPoint.effectiveCriticalQuantity de propósito —
     // JPQL não chama método de domínio. Mudar a regra lá exige mudar aqui; o teste de EST-C019 cobre os dois.
     @Query("""
@@ -78,6 +87,9 @@ public interface ReorderPointJpaRepository extends JpaRepository<ReorderPointEnt
               AND NOT EXISTS (SELECT 1 FROM ProductEntity p WHERE p.sku = rp.sku AND p.status <> 'ATIVO')
               AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity v2
                               WHERE v2.sku = rp.sku AND v2.product.status <> 'ATIVO')
+              AND NOT EXISTS (SELECT 1 FROM ProductEntity pt WHERE pt.sku = rp.sku AND pt.testProduct = true)
+              AND NOT EXISTS (SELECT 1 FROM ProductVariantEntity vt
+                              WHERE vt.sku = rp.sku AND vt.product.testProduct = true)
             """)
     List<Object[]> countAlertsRaw();
 }

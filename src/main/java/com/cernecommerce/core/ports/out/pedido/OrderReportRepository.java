@@ -51,7 +51,7 @@ public interface OrderReportRepository {
     /** Igual, só produtos ou só sessões ({@code kind}); {@code null} traz tudo. */
     /**
      * Essências mais usadas nas sessões do salão no período: {@code essence_sku} e {@code essence_sku2} das
-     * linhas de sessão fechadas em pedido pago (sem vendas de teste). {@code quantitySold} = sessões em que o
+     * linhas de sessão fechadas em pedido pago. {@code quantitySold} = sessões em que o
      * sabor entrou; {@code revenue} nulo (a essência da sessão não é vendida à parte); kind {@code ESSENCIA}.
      */
     List<OrderSummary.TopProduct> findTopEssences(SalesChannel channel, Long customerId, Instant from, Instant to,

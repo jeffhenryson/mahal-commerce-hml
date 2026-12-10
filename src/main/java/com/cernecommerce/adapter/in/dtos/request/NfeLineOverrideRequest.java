@@ -24,4 +24,9 @@ public class NfeLineOverrideRequest {
             + "o fator do preview (lembrado do fornecedor) ou 1. Lembrado por fornecedor + cProd.",
             example = "12", nullable = true)
     private Integer unitsPerPackage;
+
+    @Schema(description = "V224 — caixas da linha (SKU controlado por caixas): a sugerida (quantidade da nota caixas "
+            + "de `unitsPerPackage`) ou a ajustada à mão. Soma = unidades de estoque da linha.", nullable = true)
+    @jakarta.validation.Valid
+    private BoxCompositionRequest boxComposition;
 }

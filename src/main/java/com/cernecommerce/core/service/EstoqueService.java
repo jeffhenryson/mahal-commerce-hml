@@ -116,6 +116,7 @@ import com.cernecommerce.core.domain.model.estoque.ReservationIntegrityMismatch;
 import com.cernecommerce.core.domain.model.estoque.ReservationStatus;
 import com.cernecommerce.core.domain.model.estoque.StockBalance;
 import com.cernecommerce.core.domain.model.estoque.StockCount;
+import com.cernecommerce.core.domain.model.estoque.StockCountStatus;
 import com.cernecommerce.core.domain.model.estoque.StockCountItem;
 import com.cernecommerce.core.domain.model.estoque.StockLot;
 import com.cernecommerce.core.domain.model.estoque.StockMovement;
@@ -174,6 +175,7 @@ public class EstoqueService implements EstoqueUseCase {
     private static final String STOCK_MANAGE_PERMISSION = "ESTOQUE_STOCK_MANAGE";
     private static final String REORDER_ALERT_BATCH = "estoque.reorder-alerts";
     private static final String STOCK_ENTRY_BATCH = "estoque.stock-entries";
+    private static final String MOVIMENTACAO_BATCH = "estoque.produto-teste.movimentacoes";
     private static final String KIT_BLOCKED_ALERT_BATCH = "estoque.kit-blocked-alerts";
     private static final String DEFAULT_WAREHOUSE_CONFIG_KEY = "estoque.warehouse.default-code";
 
@@ -190,6 +192,10 @@ public class EstoqueService implements EstoqueUseCase {
     private final AfterCommitExecutor afterCommitExecutor;
     /** Gatilho opcional dos pedidos de clientes (seção 7); nulo = desligado. */
     private com.cernecommerce.core.ports.out.estoque.StockEntryListener stockEntryListener;
+    /** V222 — produtos em teste: lote que esgotou e "desativar ao zerar", depois do commit. */
+    private java.util.function.Consumer<Set<String>> movimentacaoListener;
+    /** V223/V224 — caixas. Nulo (testes que não tocam nelas) desliga o controle por caixas. */
+    private com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository;
     private final Duration defaultReservationTtl;
     private final KitComponentRepository kitComponentRepository;
     private final StockLotRepository stockLotRepository;
@@ -2091,6 +2097,36 @@ public class EstoqueService implements EstoqueUseCase {
                 goodsReceiptId, true);
     }
 
+    @Override
+    @Transactional
+    public EstoqueUseCase.EntradaComCaixas adjustStockWithBoxes(String sku, String warehouseCode,
+            BigDecimal quantity, com.cernecommerce.core.domain.model.estoque.caixa.BoxComposition composition,
+            String reason, String username, BigDecimal unitCost, Long goodsReceiptId) {
+        composition.exigirTotal(quantity);
+        if (stockBoxRepository == null || !stockBoxRepository.isBoxControlled(sku)) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BoxControlDisabledException(sku);
+        }
+        Aplicacao aplicada = aplicar(sku, warehouseCode, MovementType.ENTRADA, quantity, reason, username, null,
+                null, unitCost, goodsReceiptId, true, null);
+        Long warehouseId = aplicada.saldo().warehouseId();
+        Instant agora = Instant.now();
+        List<com.cernecommerce.core.domain.model.estoque.caixa.StockBox> criadas = new ArrayList<>();
+        for (Integer units : composition.boxes()) {
+            criadas.add(stockBoxRepository.save(com.cernecommerce.core.domain.model.estoque.caixa.StockBox.fechada(
+                    sku, warehouseId, units, aplicada.movimentoId(), goodsReceiptId, agora)));
+        }
+        return new EstoqueUseCase.EntradaComCaixas(aplicada.saldo(), List.copyOf(criadas));
+    }
+
+    /** V223/V224 — liga as caixas (ver {@code CoreBeanConfig}). */
+    public void setStockBoxRepository(com.cernecommerce.core.ports.out.estoque.StockBoxRepository repository) {
+        this.stockBoxRepository = repository;
+    }
+
+    /** O saldo gravado e a movimentação que o gravou (a caixa nova aponta para ela). */
+    private record Aplicacao(StockBalance saldo, Long movimentoId) {
+    }
+
     /**
      * O corpo de {@link #adjustStock}. {@code breakPackaging} falso só na abertura à mão (PDV-F045):
      * abrir 1 maço não pode abrir uma carteira para cobrir a falta do próprio maço.
@@ -2104,6 +2140,13 @@ public class EstoqueService implements EstoqueUseCase {
 
     /** {@code counterpartWarehouseId}: o depósito do outro lado, só na transferência (EST-F039). */
     private StockBalance applyMovement(String sku, String warehouseCode, MovementType type, BigDecimal quantity,
+            String reason, String username, String lotCode, LocalDate expiryDate, BigDecimal unitCost,
+            Long goodsReceiptId, boolean breakPackaging, Long counterpartWarehouseId) {
+        return aplicar(sku, warehouseCode, type, quantity, reason, username, lotCode, expiryDate, unitCost,
+                goodsReceiptId, breakPackaging, counterpartWarehouseId).saldo();
+    }
+
+    private Aplicacao aplicar(String sku, String warehouseCode, MovementType type, BigDecimal quantity,
             String reason, String username, String lotCode, LocalDate expiryDate, BigDecimal unitCost,
             Long goodsReceiptId, boolean breakPackaging, Long counterpartWarehouseId) {
         requireKnownSku(sku);
@@ -2120,9 +2163,16 @@ public class EstoqueService implements EstoqueUseCase {
             if (unitCost != null) {
                 throw new UnexpectedUnitCostException(sku, "kit não tem saldo próprio, não acumula custo médio");
             }
-            return explodeKitMovement(product.get(), warehouse, type, quantity, reason, username);
+            return new Aplicacao(explodeKitMovement(product.get(), warehouse, type, quantity, reason, username),
+                    null);
         }
         requireActiveForInbound(sku, warehouse, type);
+        // V223 — o ajuste absoluto não sabe quais caixas mexer: a correção vem pela contagem ou por
+        // entrada/saída (PROMPT_BACKEND_CAIXAS_CONTAGEM §1.4).
+        boolean porCaixas = stockBoxRepository != null && stockBoxRepository.isBoxControlled(sku);
+        if (porCaixas && type == MovementType.AJUSTE) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BoxControlledAbsoluteAdjustException(sku);
+        }
         // EST-F036 — entrada na base de um produto com variações também é recusada: a compra entra
         // nas variações. SAIDA e AJUSTE passam, para escoar e corrigir no balanço o que ficou na base.
         if (type == MovementType.ENTRADA && product.isPresent() && !product.get().isSellable(sku)) {
@@ -2172,11 +2222,60 @@ public class EstoqueService implements EstoqueUseCase {
         if (lotTracked && type == MovementType.SAIDA) {
             consumeLotsFefo(sku, warehouse.id(), quantity);
         }
+        if (porCaixas && type == MovementType.SAIDA) {
+            consumirCaixas(sku, warehouse, current.quantity(), quantity, movement == null ? null : movement.id(),
+                    username);
+        }
 
         notifyIfBelowReorderPoint(saved);
         notifyIfKitsNewlyBlocked(kitBuildableBefore, warehouse.id());
         notifyStockEntry(type, sku, product);
-        return saved;
+        notifyMovimentacao(sku, product);
+        return new Aplicacao(saved, movement == null ? null : movement.id());
+    }
+
+    /**
+     * V224 — a SAIDA tira das soltas, depois da caixa aberta mais antiga e, se faltar, abre a fechada mais antiga
+     * ({@link com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas}). Na venda (pedido, comanda,
+     * reserva) a caixa abre com motivo {@code VENDA} e o pedido; nas outras saídas, {@code MANUAL}. O pedido do PDV
+     * só tem id depois da baixa: chega pela {@code openMovementId} em {@link #assignMovementOrigin}.
+     */
+    private void consumirCaixas(String sku, Warehouse warehouse, BigDecimal saldoAntes, BigDecimal saida,
+            Long movimentoId, String username) {
+        List<com.cernecommerce.core.domain.model.estoque.caixa.StockBox> ativas =
+                stockBoxRepository.findActive(sku, warehouse.id());
+        if (ativas.isEmpty()) {
+            return;
+        }
+        StockMovementOrigin origem = StockMovementOriginContext.current();
+        boolean venda = origem != null && (origem.type() == StockMovementOriginType.ORDER
+                || origem.type() == StockMovementOriginType.COMANDA
+                || origem.type() == StockMovementOriginType.RESERVATION);
+        Long pedidoId = origem != null && origem.type() == StockMovementOriginType.ORDER ? origem.id() : null;
+        var motivo = venda ? com.cernecommerce.core.domain.model.estoque.caixa.BoxOpenReason.VENDA
+                : com.cernecommerce.core.domain.model.estoque.caixa.BoxOpenReason.MANUAL;
+        var resultado = com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas.consumir(saldoAntes, saida,
+                ativas, new com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas.Abertura(motivo, username,
+                        pedidoId, movimentoId, Instant.now()));
+        if (resultado.alteradas().isEmpty()) {
+            return;
+        }
+        stockBoxRepository.saveAll(resultado.alteradas());
+        for (var aberta : resultado.abertasAgora()) {
+            Map<String, Object> detalhe = new LinkedHashMap<>();
+            detalhe.put("sku", sku);
+            detalhe.put("code", aberta.code());
+            detalhe.put("warehouseCode", warehouse.code());
+            detalhe.put("reason", motivo.name());
+            detalhe.put("units", aberta.initialUnits());
+            if (pedidoId != null) {
+                detalhe.put("orderId", pedidoId);
+            }
+            if (origem != null && origem.type() == StockMovementOriginType.COMANDA && origem.id() != null) {
+                detalhe.put("comandaId", origem.id());
+            }
+            auditEvents.publish(AuditEvent.of(AuditEvent.EventType.STOCK_BOX_OPENED, username, detalhe));
+        }
     }
 
     /**
@@ -2198,6 +2297,20 @@ public class EstoqueService implements EstoqueUseCase {
                         this::dispatchStockEntries));
     }
 
+    /** V222 — liga o gancho dos produtos em teste ({@code ProdutoTesteUseCase#aposMovimentacao}). */
+    public void setMovimentacaoListener(java.util.function.Consumer<Set<String>> listener) {
+        this.movimentacaoListener = listener;
+    }
+
+    /** Acumula o SKU pai da movimentação; o gancho roda uma vez, depois do commit, com todos. */
+    private void notifyMovimentacao(String sku, Optional<Product> product) {
+        if (movimentacaoListener == null) {
+            return;
+        }
+        afterCommitExecutor.accumulate(MOVIMENTACAO_BATCH, product.map(Product::sku).orElse(sku),
+                skus -> movimentacaoListener.accept(new LinkedHashSet<>(skus)));
+    }
+
     private void dispatchStockEntries(List<String> skus) {
         stockEntryListener.onStockEntry(new LinkedHashSet<>(skus));
     }
@@ -2206,6 +2319,11 @@ public class EstoqueService implements EstoqueUseCase {
     @Transactional
     public void assignMovementOrigin(List<Long> movementIds, StockMovementOrigin origin) {
         stockMovementRepository.assignOrigin(movementIds, origin);
+        // V224 — a caixa que a venda de balcão abriu ganha o pedido junto com a movimentação.
+        if (stockBoxRepository != null && origin != null && origin.type() == StockMovementOriginType.ORDER
+                && origin.id() != null && movementIds != null && !movementIds.isEmpty()) {
+            stockBoxRepository.assignOrder(movementIds, origin.id());
+        }
     }
 
     /**
@@ -2738,6 +2856,11 @@ public class EstoqueService implements EstoqueUseCase {
     @Transactional
     public StockCount recordCountedItem(Long stockCountId, String sku, BigDecimal countedQuantity, String lotCode) {
         StockCount count = requireOpenStockCount(stockCountId);
+        // V225 — a contagem cega conta pelo PUT /items/{sku} (com recontagem e esperado no momento).
+        if (stockCountRepository.isBlind(stockCountId)) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BlindStockCountException(stockCountId,
+                    "USE_PUT");
+        }
         // Mesma pré-condição de adjustStock (EST-C002): não adianta contar um SKU que o
         // fechamento não conseguiria ajustar.
         requireKnownSku(sku);
@@ -2780,6 +2903,11 @@ public class EstoqueService implements EstoqueUseCase {
     @Override
     @Transactional
     public StockCount closeStockCount(Long stockCountId, String username) {
+        // V225 — a contagem cega não fecha aqui: vai para revisão (/submit) e fecha pela aprovação.
+        if (stockCountRepository.isBlind(stockCountId)) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BlindStockCountException(stockCountId,
+                    "USE_APPROVE");
+        }
         StockCount count = requireOpenStockCount(stockCountId);
         Warehouse warehouse = getWarehouse(count.warehouseId());
 
@@ -2872,6 +3000,11 @@ public class EstoqueService implements EstoqueUseCase {
     @Override
     @Transactional
     public StockCount cancelStockCount(Long stockCountId) {
+        // V225 — a cega cancela pelo ContagemCegaUseCase (o save daqui reconstrói os itens e apagaria os pendentes).
+        if (stockCountRepository.isBlind(stockCountId)) {
+            throw new com.cernecommerce.core.domain.exception.estoque.BlindStockCountException(stockCountId,
+                    "USE_BLIND_CANCEL");
+        }
         return stockCountRepository.save(requireOpenStockCount(stockCountId).cancelled());
     }
 
@@ -2886,6 +3019,15 @@ public class EstoqueService implements EstoqueUseCase {
     @Transactional(readOnly = true)
     public PageResult<StockCount> listStockCounts(String warehouseCode, int page, int size) {
         return stockCountRepository.findByWarehouseId(requireWarehouse(warehouseCode).id(), page, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<StockCount> listStockCounts(String warehouseCode, StockCountStatus status, int page,
+            int size) {
+        Long warehouseId = requireWarehouse(warehouseCode).id();
+        return status == null ? stockCountRepository.findByWarehouseId(warehouseId, page, size)
+                : stockCountRepository.findByWarehouseIdAndStatus(warehouseId, status, page, size);
     }
 
     @Override
@@ -3358,9 +3500,18 @@ public class EstoqueService implements EstoqueUseCase {
         reorderPointRepository.findBySkuAndWarehouseId(balance.sku(), balance.warehouseId())
                 .filter(reorderPoint -> reorderPoint.isAtOrBelow(available))
                 .filter(reorderPoint -> !productRepository.isArchived(balance.sku()))
+                // V222 — produto em teste dispensa o mínimo até a decisão do teste.
+                .filter(reorderPoint -> !emTeste(balance.sku()))
                 .ifPresent(reorderPoint -> afterCommitExecutor.accumulate(REORDER_ALERT_BATCH,
                         new ReorderAlert(balance.sku(), available, reorderPoint.minQuantity()),
                         this::dispatchReorderAlerts));
+    }
+
+    /** O SKU (do pai ou de uma variação) é de produto em teste. */
+    private boolean emTeste(String sku) {
+        return productRepository.findByAnySku(sku)
+                .flatMap(product -> productRepository.findTestProduct(product.sku()))
+                .orElse(false);
     }
 
     private void dispatchReorderAlerts(List<ReorderAlert> alerts) {

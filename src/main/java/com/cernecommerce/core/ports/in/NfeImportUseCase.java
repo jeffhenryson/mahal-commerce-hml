@@ -49,7 +49,8 @@ public interface NfeImportUseCase {
      * fator de embalagem (V182: quantas unidades de estoque há em uma unidade comercial da nota).
      * Os dois são lembrados por fornecedor + {@code cProd} para a próxima nota.
      */
-    record LineOverride(int itemNumber, String sku, Integer unitsPerPackage) {
+    record LineOverride(int itemNumber, String sku, Integer unitsPerPackage,
+            com.cernecommerce.core.domain.model.estoque.caixa.BoxComposition boxComposition) {
 
         public LineOverride {
             if (unitsPerPackage != null && unitsPerPackage < 1) {
@@ -59,7 +60,11 @@ public interface NfeImportUseCase {
         }
 
         public LineOverride(int itemNumber, String sku) {
-            this(itemNumber, sku, null);
+            this(itemNumber, sku, null, null);
+        }
+
+        public LineOverride(int itemNumber, String sku, Integer unitsPerPackage) {
+            this(itemNumber, sku, unitsPerPackage, null);
         }
     }
 
