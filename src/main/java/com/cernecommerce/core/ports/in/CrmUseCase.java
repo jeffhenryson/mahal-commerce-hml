@@ -182,6 +182,16 @@ public interface CrmUseCase {
     /** Exportação com o mesmo filtro e a mesma ordem da lista. */
     List<Customer> listCustomersForExport(com.cernecommerce.core.domain.model.crm.CustomerFilter filter);
 
+    /** Origens e cidades em uso, para as listas de escolha dos filtros. */
+    com.cernecommerce.core.domain.model.crm.ClienteFiltros listCustomerFilterValues();
+
+    /**
+     * Põe ou tira a tag de vários clientes de uma vez. Idempotente; com {@code onlyVip}, só a tag VIP. O
+     * segmento dos clientes é recalculado uma vez para o lote.
+     */
+    com.cernecommerce.core.domain.model.crm.TagEmLoteResultado changeTagInBulk(Collection<Long> customerIds,
+            Long tagId, boolean adicionar, boolean onlyVip);
+
     /** O cliente com LTV, pedidos, ticket médio, última compra, cashback e tags. */
     com.cernecommerce.core.domain.model.crm.CustomerSummary getCustomerSummary(Long id);
 

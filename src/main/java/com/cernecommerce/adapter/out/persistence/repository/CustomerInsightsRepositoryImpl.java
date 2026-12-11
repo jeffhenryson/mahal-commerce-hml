@@ -32,40 +32,25 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
     @PersistenceContext
     private EntityManager em;
 
-    @Override
-    public Map<Long, CustomerStats> statsFor(Collection<Long> customerIds) {
-        Map<Long, CustomerStats> out = new HashMap<>();
+    /** Pedidos pagos e data do último, por cliente: o que a regra do segmento usa. Ausente = nunca comprou. */
+    private Map<Long, Compras> comprasDe(Collection<Long> customerIds) {
+        Map<Long, Compras> out = new HashMap<>();
         for (List<Long> ids : chunks(customerIds)) {
             List<Object[]> rows = em.createQuery("""
-                    SELECT o.customerId, COALESCE(SUM(o.netAmount), 0), COUNT(o), MAX(o.createdAt)
+                    SELECT o.customerId, COUNT(o), MAX(o.createdAt)
                     FROM OrderEntity o
                     WHERE o.customerId IN :ids AND o.status IN :paid
                     GROUP BY o.customerId
                     """, Object[].class)
                     .setParameter("ids", ids).setParameter("paid", PAID_STATUSES).getResultList();
             for (Object[] r : rows) {
-                out.put((Long) r[0], new CustomerStats((Long) r[0], (BigDecimal) r[1], ((Number) r[2]).longValue(),
-                        (Instant) r[3]));
+                out.put((Long) r[0], new Compras(((Number) r[1]).longValue(), (Instant) r[2]));
             }
         }
         return out;
     }
 
-    @Override
-    public Map<Long, BigDecimal> cashbackAvailableFor(Collection<Long> customerIds, Instant now) {
-        Map<Long, BigDecimal> out = new HashMap<>();
-        for (List<Long> ids : chunks(customerIds)) {
-            List<Object[]> rows = em.createQuery("""
-                    SELECT e.customerId, COALESCE(SUM(e.amount), 0) FROM CashbackEntryEntity e
-                    WHERE e.customerId IN :ids AND e.availableAt <= :now
-                    GROUP BY e.customerId
-                    """, Object[].class)
-                    .setParameter("ids", ids).setParameter("now", now).getResultList();
-            for (Object[] r : rows) {
-                out.put((Long) r[0], (BigDecimal) r[1]);
-            }
-        }
-        return out;
+    private record Compras(long pedidos, Instant ultimaEm) {
     }
 
     @Override
@@ -87,17 +72,12 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
 
     @Override
     public BigDecimal averageLtv() {
-        List<BigDecimal> sums = em.createQuery("""
-                SELECT SUM(o.netAmount) FROM OrderEntity o
-                WHERE o.customerId IS NOT NULL AND o.status IN :paid
-                GROUP BY o.customerId
-                """, BigDecimal.class)
-                .setParameter("paid", PAID_STATUSES).getResultList();
-        if (sums.isEmpty()) {
-            return BigDecimal.ZERO.setScale(2);
-        }
-        BigDecimal total = sums.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        return total.divide(BigDecimal.valueOf(sums.size()), 2, java.math.RoundingMode.HALF_UP);
+        Object media = em.createNativeQuery("SELECT ROUND(AVG(x.ltv), 2) FROM (SELECT SUM(" + PedidoPagoSql.LIQUIDO
+                + ") AS ltv FROM sales_order o LEFT JOIN " + PedidoPagoSql.REEMBOLSOS + " rb ON rb.order_id = o.id"
+                + " WHERE o.customer_id IS NOT NULL AND o.status IN " + PedidoPagoSql.STATUS
+                + " GROUP BY o.customer_id) x").getSingleResult();
+        BigDecimal valor = media == null ? BigDecimal.ZERO : new BigDecimal(media.toString());
+        return valor.setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     @Override
@@ -146,6 +126,22 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
                 : em.createQuery("SELECT c.id FROM CustomerEntity c WHERE c.segmentoManual = false AND c.id = :id"
                         + " AND c.anonymizedAt IS NULL",
                         Long.class).setParameter("id", customerId).getResultList();
+        return regravar(ids, now);
+    }
+
+    @Override
+    @Transactional
+    public int recalculateSegmentsFor(Collection<Long> customerIds, Instant now) {
+        List<Long> ids = new ArrayList<>();
+        for (List<Long> chunk : chunks(customerIds)) {
+            ids.addAll(em.createQuery("SELECT c.id FROM CustomerEntity c WHERE c.segmentoManual = false"
+                    + " AND c.id IN :ids AND c.anonymizedAt IS NULL", Long.class)
+                    .setParameter("ids", chunk).getResultList());
+        }
+        return regravar(ids, now);
+    }
+
+    private int regravar(List<Long> ids, Instant now) {
         if (ids.isEmpty()) {
             return 0;
         }
@@ -156,12 +152,12 @@ public class CustomerInsightsRepositoryImpl implements CustomerInsightsRepositor
                     WHERE t.id = ct.tagId AND UPPER(t.nome) = 'VIP' AND ct.customerId IN :ids
                     """, Long.class).setParameter("ids", chunk).getResultList());
         }
-        Map<Long, CustomerStats> stats = statsFor(ids);
+        Map<Long, Compras> compras = comprasDe(ids);
         Map<String, List<Long>> bySegment = new HashMap<>();
         for (Long id : ids) {
-            CustomerStats s = stats.get(id);
-            String segmento = CustomerSegmentRule.segmento(vips.contains(id), s == null ? 0 : s.pedidos(),
-                    s == null ? null : s.ultimaCompraEm(), now);
+            Compras c = compras.get(id);
+            String segmento = CustomerSegmentRule.segmento(vips.contains(id), c == null ? 0 : c.pedidos(),
+                    c == null ? null : c.ultimaEm(), now);
             bySegment.computeIfAbsent(segmento, k -> new ArrayList<>()).add(id);
         }
         int updated = 0;

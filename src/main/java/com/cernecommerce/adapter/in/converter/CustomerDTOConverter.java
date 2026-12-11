@@ -2,8 +2,10 @@ package com.cernecommerce.adapter.in.converter;
 
 import com.cernecommerce.adapter.in.dtos.response.CustomerMatchResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.CustomerResponseDTO;
+import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
 import com.cernecommerce.core.domain.model.crm.Customer;
 import com.cernecommerce.core.domain.model.crm.CustomerMatch;
+import com.cernecommerce.core.domain.model.crm.CustomerSummary;
 
 import java.util.List;
 
@@ -49,13 +51,34 @@ public class CustomerDTOConverter {
     }
 
     /** Pendência 8 — o cliente com LTV, pedidos, cashback e tags reais. */
-    public CustomerResponseDTO toResponse(com.cernecommerce.core.domain.model.crm.CustomerSummary summary) {
+    public CustomerResponseDTO toResponse(CustomerSummary summary) {
         CustomerResponseDTO dto = fill(new CustomerResponseDTO(), summary.customer(), summary.tags());
         dto.setLtv(summary.ltv());
         dto.setCashback(summary.cashback());
         dto.setPedidosCount(summary.ltv() == null ? null : summary.pedidosCount());
         dto.setTicketMedio(summary.ticketMedio());
         dto.setUltimaCompraEm(summary.ultimaCompraEm());
+        dto.setDuplicado(summary.duplicado());
+        if (summary.metricas() != null) {
+            dto.setCanalPreferido(summary.metricas().canalPreferido());
+            dto.setFrequenciaDias(summary.metricas().frequenciaDias());
+        }
+        return dto;
+    }
+
+    /** Como {@link #toResponse(CustomerSummary)}, com o fiado e o vencimento do cashback para quem pode vê-los. */
+    public CustomerResponseDTO toResponse(CustomerSummary summary, boolean verFiado, boolean verCashback) {
+        CustomerResponseDTO dto = toResponse(summary);
+        ClienteMetricas m = summary.metricas();
+        if (m != null && verFiado) {
+            dto.setCreditLimit(m.limite());
+            dto.setOpenBalance(m.fiadoAberto());
+            dto.setOverdueBalance(m.fiadoVencido());
+        }
+        if (m != null && verCashback) {
+            dto.setCashbackExpiraEm(m.cashbackExpiraEm());
+            dto.setCashbackExpiraValor(m.cashbackExpiraValor());
+        }
         return dto;
     }
 }

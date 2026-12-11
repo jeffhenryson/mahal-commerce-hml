@@ -14,16 +14,13 @@ import java.util.Map;
  */
 public interface CustomerInsightsRepository {
 
-    /** LTV (soma do líquido), quantidade e data do último pedido pago, por cliente. Ausente = nunca comprou. */
-    Map<Long, CustomerStats> statsFor(Collection<Long> customerIds);
-
-    /** Saldo de cashback disponível agora, por cliente. Ausente = zero. */
-    Map<Long, BigDecimal> cashbackAvailableFor(Collection<Long> customerIds, Instant now);
-
     /** Nomes das tags, por cliente, em ordem alfabética. Ausente = sem tag. */
     Map<Long, List<String>> tagNamesFor(Collection<Long> customerIds);
 
-    /** LTV médio de quem já comprou ao menos uma vez. Zero se ninguém comprou. */
+    /**
+     * LTV médio de quem já comprou ao menos uma vez, descontado o reembolso parcial como na lista
+     * ({@link ClienteListaQuery}). Zero se ninguém comprou.
+     */
     BigDecimal averageLtv();
 
     /** Soma do cashback disponível da base inteira: o passivo que a loja deve aos clientes. */
@@ -41,11 +38,6 @@ public interface CustomerInsightsRepository {
      */
     int recalculateSegments(Long customerId, Instant now);
 
-    record CustomerStats(Long customerId, BigDecimal ltv, long pedidos, Instant ultimaCompraEm) {
-
-        public BigDecimal ticketMedio() {
-            return pedidos == 0 ? BigDecimal.ZERO
-                    : ltv.divide(BigDecimal.valueOf(pedidos), 2, java.math.RoundingMode.HALF_UP);
-        }
-    }
+    /** Como {@link #recalculateSegments}, para um conjunto de clientes. Vazio não faz nada. */
+    int recalculateSegmentsFor(Collection<Long> customerIds, Instant now);
 }

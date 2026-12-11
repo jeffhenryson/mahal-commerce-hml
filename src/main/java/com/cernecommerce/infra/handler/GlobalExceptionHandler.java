@@ -1998,6 +1998,13 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.NOT_FOUND, ex.getMessage(), "STOCK_BOX_NOT_FOUND", req);
     }
 
+    /** Lista de clientes: filtro que não dá para entender (PROMPT_BACKEND_CRM_FICHAS §0). */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException.class)
+    public ResponseEntity<ApiError> handleInvalidCustomerFilter(
+            com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_FILTER", req);
+    }
+
     /** Lista do catálogo no servidor: filtro que não dá para entender (PROMPT_BACKEND_CATALOGO_LISTA §1.3). */
     @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException.class)
     public ResponseEntity<ApiError> handleInvalidCatalogFilter(

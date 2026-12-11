@@ -1,6 +1,5 @@
 package com.cernecommerce.adapter.out.persistence.repository;
 
-import com.cernecommerce.core.domain.model.crm.CustomerFilter;
 import com.cernecommerce.adapter.out.persistence.entity.CustomerEntity;
 import com.cernecommerce.core.domain.model.PageResult;
 import com.cernecommerce.core.domain.model.crm.Customer;
@@ -116,22 +115,6 @@ public class CustomerRepositoryImpl implements CustomerRepository {
                 : searchPage(search.trim(), cpfSearchDigits(search), pageRequest);
         List<Customer> content = result.getContent().stream().map(this::toDomain).toList();
         return new PageResult<>(content, page, size, result.getTotalElements(), result.getTotalPages());
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public PageResult<Customer> findAll(CustomerFilter filter, int page, int size) {
-        Page<CustomerEntity> result = customerJpaRepository.findAll(CustomerSpecifications.of(filter),
-                PageRequest.of(page, size, CustomerSpecifications.sort(filter)));
-        List<Customer> content = result.getContent().stream().map(this::toDomain).toList();
-        return new PageResult<>(content, page, size, result.getTotalElements(), result.getTotalPages());
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<Customer> findAllForExport(CustomerFilter filter) {
-        return customerJpaRepository.findAll(CustomerSpecifications.of(filter), CustomerSpecifications.sort(filter))
-                .stream().map(this::toDomain).toList();
     }
 
     @Override

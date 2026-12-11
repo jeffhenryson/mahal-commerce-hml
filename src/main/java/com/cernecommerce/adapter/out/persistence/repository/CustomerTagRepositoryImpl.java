@@ -7,6 +7,7 @@ import com.cernecommerce.core.ports.out.crm.CustomerTagRepository;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -29,6 +30,16 @@ public class CustomerTagRepositoryImpl implements CustomerTagRepository {
     @Override
     public void disassociate(Long customerId, Long tagId) {
         customerTagJpaRepository.deleteByCustomerIdAndTagId(customerId, tagId);
+    }
+
+    @Override
+    public int associateAll(Collection<Long> customerIds, Long tagId) {
+        return customerIds.isEmpty() ? 0 : customerTagJpaRepository.associateAll(customerIds, tagId);
+    }
+
+    @Override
+    public int disassociateAll(Collection<Long> customerIds, Long tagId) {
+        return customerIds.isEmpty() ? 0 : customerTagJpaRepository.disassociateAll(customerIds, tagId);
     }
 
     @Override

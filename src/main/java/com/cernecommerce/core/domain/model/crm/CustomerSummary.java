@@ -8,13 +8,27 @@ import java.util.List;
  * O cliente com o que vem de outros domínios (pendência 8): LTV e pedidos pagos, cashback
  * disponível e tags. Montado em lote para a página inteira.
  *
- * @param ltv soma do líquido dos pedidos pagos; zero quando nunca comprou
+ * @param ltv soma do líquido dos pedidos pagos, menos o reembolsado; zero quando nunca comprou
  * @param ultimaCompraEm nulo quando nunca comprou
+ * @param metricas os mesmos números mais canal, frequência, fiado e vencimento do cashback
+ * @param duplicado só na lista de possíveis duplicados
  */
 public record CustomerSummary(Customer customer, List<String> tags, BigDecimal ltv, long pedidosCount,
-        BigDecimal ticketMedio, Instant ultimaCompraEm, BigDecimal cashback) {
+        BigDecimal ticketMedio, Instant ultimaCompraEm, BigDecimal cashback, ClienteMetricas metricas,
+        DetectorDuplicados.Duplicado duplicado) {
 
     public CustomerSummary {
         tags = tags == null ? List.of() : List.copyOf(tags);
+    }
+
+    public CustomerSummary(Customer customer, List<String> tags, BigDecimal ltv, long pedidosCount,
+            BigDecimal ticketMedio, Instant ultimaCompraEm, BigDecimal cashback) {
+        this(customer, tags, ltv, pedidosCount, ticketMedio, ultimaCompraEm, cashback, null, null);
+    }
+
+    public static CustomerSummary of(Customer customer, List<String> tags, ClienteMetricas m,
+            DetectorDuplicados.Duplicado duplicado) {
+        return new CustomerSummary(customer, tags, m.ltv(), m.pedidos(), m.ticketMedio(), m.ultimaCompraEm(),
+                m.cashback(), m, duplicado);
     }
 }

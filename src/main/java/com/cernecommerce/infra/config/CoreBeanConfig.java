@@ -651,14 +651,15 @@ class CoreBeanConfig {
                     stockEntryListener,
             org.springframework.beans.factory.ObjectProvider<com.cernecommerce.core.ports.in.ProdutoTesteUseCase>
                     produtoTesteUseCase,
-            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository) {
+            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository,
+            com.cernecommerce.core.ports.out.estoque.KitItemRepository kitItemRepository) {
         EstoqueService service = new EstoqueService(productRepository, warehouseRepository, stockBalanceRepository,
                 stockMovementRepository, reorderPointRepository, stockIntegrityRepository,
                 stockCountRepository, stockReservationRepository, notificationUseCase, userRepository,
                 afterCommitExecutor, defaultReservationTtl, kitComponentRepository, stockLotRepository,
                 systemConfigPort, categoryRepository, brandRepository, attributeTypeRepository,
                 replenishmentListRepository, openPackageRepository, managerNotificationPort, auditEventPublisherPort,
-                skuPackagingRepository, sessionMenuRepository, sessionTierRequired);
+                skuPackagingRepository, sessionMenuRepository, sessionTierRequired, kitItemRepository);
         if (productRequestAutoArrive) {
             // Resolvido na hora do uso: o listener depende do caso de uso dos pedidos, não do estoque.
             service.setStockEntryListener(skus -> stockEntryListener.getObject().onStockEntry(skus));
@@ -907,11 +908,14 @@ class CoreBeanConfig {
             AutomationDispatchUseCase automationDispatchUseCase, WhatsappIntegrationUseCase whatsappIntegrationUseCase,
             // Pendência 8 — LTV, cashback, tags e métricas reais na lista e no dashboard.
             com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository customerInsightsRepository,
-            com.cernecommerce.core.ports.out.storage.CustomerNoteAttachmentStoragePort customerNoteAttachmentStoragePort) {
+            com.cernecommerce.core.ports.out.storage.CustomerNoteAttachmentStoragePort customerNoteAttachmentStoragePort,
+            com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
+            SystemConfigPort systemConfigPort) {
         CrmService service = new CrmService(customerRepository, customerNoteRepository, stageTransitionRepository,
                 tagRepository, customerTagRepository, campaignAutomationRepository, campaignLogRepository, emailPort,
                 automationDispatchUseCase, whatsappIntegrationUseCase);
         service.setInsights(customerInsightsRepository);
+        service.setClienteLista(clienteListaQuery, systemConfigPort);
         service.setNoteAttachmentStorage(customerNoteAttachmentStoragePort);
         return service;
     }

@@ -1,7 +1,15 @@
 package com.cernecommerce.core.service;
 
 import com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository;
+import com.cernecommerce.core.ports.out.SystemConfigPort;
+import com.cernecommerce.core.ports.out.crm.ClienteListaQuery;
+import com.cernecommerce.core.domain.model.crm.ClienteFiltros;
+import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
+import com.cernecommerce.core.domain.model.crm.CriteriosCliente;
 import com.cernecommerce.core.domain.model.crm.CustomerSummary;
+import com.cernecommerce.core.domain.model.crm.DetectorDuplicados;
+import com.cernecommerce.core.domain.model.crm.DetectorDuplicados.Duplicado;
+import com.cernecommerce.core.domain.model.crm.TagEmLoteResultado;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
 import com.cernecommerce.core.domain.exception.crm.CampaignAutomationNotFoundException;
 import com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException;
@@ -52,14 +60,18 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Period;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
@@ -70,8 +82,8 @@ public class CrmService implements CrmUseCase {
     private static final int IDADE_MAXIMA = 120;
 
     /**
-     * Pendência 8 — LTV, cashback, tags e métricas vindos de pedidos, cashback e campanhas. Nulo nos
-     * testes antigos: a lista sai sem esses números (nulos, nunca zero fingindo ser dado real).
+     * Pendência 8 — tags, segmento e métricas do painel, vindos de pedidos, cashback e campanhas. Nulo nos
+     * testes que não passam por eles.
      */
     private com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository insights;
 
@@ -99,6 +111,18 @@ public class CrmService implements CrmUseCase {
             Map.entry("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
             Map.entry("xls", "application/vnd.ms-excel"),
             Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+
+    /** Teto de ids num IN: acima disso a consulta é dividida. */
+    private static final int MAX_IDS_NA_CONSULTA = 1000;
+
+    private ClienteListaQuery clienteLista;
+    private SystemConfigPort systemConfig;
+
+    /** A base de clientes filtrada no banco; {@code systemConfig} dá o limite padrão do "Marcar". */
+    public void setClienteLista(ClienteListaQuery clienteLista, SystemConfigPort systemConfig) {
+        this.clienteLista = clienteLista;
+        this.systemConfig = systemConfig;
+    }
 
     /** Ligado pelo {@code CoreBeanConfig}. Setter para não multiplicar construtores. */
     public void setInsights(com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository insights) {
@@ -367,21 +391,46 @@ public class CrmService implements CrmUseCase {
     @Override
     @Transactional(readOnly = true)
     public PageResult<CustomerSummary> listCustomerSummaries(CustomerFilter filter, int page, int size) {
-        PageResult<Customer> result = customerRepository.findAll(filter, page, size);
-        return new PageResult<>(summarize(result.content()), result.page(), result.size(), result.totalElements(),
-                result.totalPages());
+        if (filter.criterios().possiveisDuplicados()) {
+            Map<Long, Duplicado> duplicados = DetectorDuplicados.detectar(clienteLista.identidades());
+            List<ClienteMetricas> todos = duplicadosEmOrdem(filter, duplicados);
+            int de = (int) Math.min((long) page * size, todos.size());
+            int ate = Math.min(de + size, todos.size());
+            return new PageResult<>(montar(todos.subList(de, ate), duplicados), page, size, todos.size(),
+                    (todos.size() + size - 1) / size);
+        }
+        PageResult<ClienteMetricas> result = clienteLista.listar(consulta(filter), page, size);
+        return new PageResult<>(montar(result.content(), Map.of()), result.page(), result.size(),
+                result.totalElements(), result.totalPages());
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<Customer> listCustomersForExport(CustomerFilter filter) {
-        return customerRepository.findAllForExport(filter);
+        List<Long> ids = (filter.criterios().possiveisDuplicados()
+                ? duplicadosEmOrdem(filter, DetectorDuplicados.detectar(clienteLista.identidades()))
+                : clienteLista.listarTodos(consulta(filter))).stream().map(ClienteMetricas::customerId).toList();
+        Map<Long, Customer> clientes = new HashMap<>();
+        for (int i = 0; i < ids.size(); i += MAX_IDS_NA_CONSULTA) {
+            clientes.putAll(findCustomersByIds(ids.subList(i, Math.min(i + MAX_IDS_NA_CONSULTA, ids.size()))));
+        }
+        return ids.stream().map(clientes::get).filter(java.util.Objects::nonNull).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ClienteFiltros listCustomerFilterValues() {
+        return new ClienteFiltros(clienteLista.origens(), clienteLista.cidades());
     }
 
     @Override
     @Transactional(readOnly = true)
     public CustomerSummary getCustomerSummary(Long id) {
-        return summarize(List.of(requireCustomer(id))).get(0);
+        requireCustomer(id);
+        CustomerFilter soEste = CustomerFilter.searchOnly(null)
+                .comCriterios(CriteriosCliente.NENHUM.comIds(List.of(id)));
+        return montar(clienteLista.listar(consulta(soEste), 0, 1).content(), Map.of()).stream().findFirst()
+                .orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
     @Override
@@ -425,33 +474,46 @@ public class CrmService implements CrmUseCase {
         return insights == null ? 0 : insights.recalculateSegments(null, Instant.now());
     }
 
-    /**
-     * Pendência 8 — os números da página em lote: uma consulta para pedidos, uma para cashback e uma
-     * para tags, qualquer que seja o tamanho da página. Sem o repositório (testes antigos), os números
-     * ficam nulos e as tags vazias.
-     */
-    private List<CustomerSummary> summarize(List<Customer> customers) {
-        if (customers.isEmpty()) {
+    private ClienteListaQuery.Consulta consulta(CustomerFilter filter) {
+        BigDecimal geral = systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_KEY, BigDecimal.ZERO);
+        return new ClienteListaQuery.Consulta(filter, Instant.now(),
+                systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_BALCAO_KEY, geral),
+                systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_MESA_KEY, geral));
+    }
+
+    /** Nome, contato e tags da página em lote, na ordem dos números. */
+    private List<CustomerSummary> montar(List<ClienteMetricas> metricas, Map<Long, Duplicado> duplicados) {
+        if (metricas.isEmpty()) {
             return List.of();
         }
-        if (insights == null) {
-            return customers.stream()
-                    .map(c -> new CustomerSummary(c, List.of(), null, 0, null, null, null))
-                    .toList();
-        }
-        List<Long> ids = customers.stream().map(Customer::id).toList();
-        Map<Long, CustomerInsightsRepository.CustomerStats> stats = insights.statsFor(ids);
-        Map<Long, BigDecimal> cashback = insights.cashbackAvailableFor(ids, Instant.now());
+        List<Long> ids = metricas.stream().map(ClienteMetricas::customerId).toList();
+        Map<Long, Customer> clientes = findCustomersByIds(ids);
         Map<Long, List<String>> tags = insights.tagNamesFor(ids);
-        return customers.stream().map(c -> {
-            CustomerInsightsRepository.CustomerStats s = stats.get(c.id());
-            return new CustomerSummary(c, tags.getOrDefault(c.id(), List.of()),
-                    s == null ? BigDecimal.ZERO.setScale(2) : s.ltv(),
-                    s == null ? 0 : s.pedidos(),
-                    s == null ? BigDecimal.ZERO.setScale(2) : s.ticketMedio(),
-                    s == null ? null : s.ultimaCompraEm(),
-                    cashback.getOrDefault(c.id(), BigDecimal.ZERO.setScale(2)));
-        }).toList();
+        return metricas.stream().filter(m -> clientes.containsKey(m.customerId()))
+                .map(m -> CustomerSummary.of(clientes.get(m.customerId()),
+                        tags.getOrDefault(m.customerId(), List.of()), m, duplicados.get(m.customerId())))
+                .toList();
+    }
+
+    /**
+     * Os possíveis duplicados são achados na base inteira e os outros filtros vêm depois; o grupo que ficar com
+     * um só cliente sai. Os do mesmo grupo vêm juntos, e os grupos seguem a ordem pedida pelo primeiro deles.
+     */
+    private List<ClienteMetricas> duplicadosEmOrdem(CustomerFilter filter, Map<Long, Duplicado> duplicados) {
+        List<Long> pedidos = filter.criterios().ids();
+        Collection<Long> candidatos = pedidos == null ? duplicados.keySet()
+                : pedidos.stream().filter(duplicados::containsKey).toList();
+        // Na base muito repetida o IN ficaria grande demais: lê tudo e separa aqui.
+        CustomerFilter comIds = candidatos.size() > MAX_IDS_NA_CONSULTA ? filter
+                : filter.comCriterios(filter.criterios().comIds(List.copyOf(candidatos)));
+        Map<Long, List<ClienteMetricas>> grupos = new LinkedHashMap<>();
+        for (ClienteMetricas m : clienteLista.listarTodos(consulta(comIds))) {
+            Duplicado d = duplicados.get(m.customerId());
+            if (d != null) {
+                grupos.computeIfAbsent(d.grupo(), k -> new ArrayList<>()).add(m);
+            }
+        }
+        return grupos.values().stream().filter(g -> g.size() > 1).flatMap(List::stream).toList();
     }
 
     @Override
@@ -636,6 +698,20 @@ public class CrmService implements CrmUseCase {
         if (insights != null) {
             insights.recalculateSegments(customerId, Instant.now());
         }
+    }
+
+    @Override
+    @Transactional
+    public TagEmLoteResultado changeTagInBulk(Collection<Long> customerIds, Long tagId, boolean adicionar,
+            boolean onlyVip) {
+        requireAllowedTag(tagId, onlyVip);
+        Set<Long> ids = new LinkedHashSet<>(customerIds);
+        int alterados = adicionar ? customerTagRepository.associateAll(ids, tagId)
+                : customerTagRepository.disassociateAll(ids, tagId);
+        if (alterados > 0 && insights != null) {
+            insights.recalculateSegmentsFor(ids, Instant.now());
+        }
+        return new TagEmLoteResultado(alterados, ids.size() - alterados);
     }
 
     @Override

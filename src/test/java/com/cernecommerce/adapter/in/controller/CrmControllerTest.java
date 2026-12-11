@@ -445,6 +445,135 @@ public class CrmControllerTest {
                 eq(0), eq(20));
     }
 
+    private static UsernamePasswordAuthenticationToken com(String... permissoes) {
+        return new UsernamePasswordAuthenticationToken("ana", null,
+                java.util.Arrays.stream(permissoes).map(SimpleGrantedAuthority::new).toList());
+    }
+
+    private static CustomerSummary comMetricas(Customer c) {
+        return CustomerSummary.of(c, List.of(), new com.cernecommerce.core.domain.model.crm.ClienteMetricas(c.id(),
+                new BigDecimal("250.00"), 2, new BigDecimal("125.00"), Instant.parse("2026-10-30T12:00:00Z"), 9,
+                "MESA", new BigDecimal("12.50"), LocalDate.of(2026, 12, 20), new BigDecimal("5.00"),
+                new BigDecimal("42.00"), new BigDecimal("14.00"), new BigDecimal("200.00")), null);
+    }
+
+    /** CRM-F015 — fiado e vencimento do cashback só para quem pode vê-los; o resto vem para todos. */
+    @Test
+    void list_camposNovos_respeitamPermissao() throws Exception {
+        when(crmUseCase.listCustomerSummaries(any(CustomerFilter.class), eq(0), eq(20)))
+                .thenReturn(new PageResult<>(List.of(comMetricas(customer(1L, "maria@example.com"))), 0, 20, 1L, 1));
+
+        mockMvc.perform(get("/crm/customers").principal(com("RECEIVABLE_READ", "CASHBACK_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].canalPreferido").value("MESA"))
+                .andExpect(jsonPath("$.content[0].frequenciaDias").value(9))
+                .andExpect(jsonPath("$.content[0].openBalance").value(42.0))
+                .andExpect(jsonPath("$.content[0].overdueBalance").value(14.0))
+                .andExpect(jsonPath("$.content[0].creditLimit").value(200.0))
+                .andExpect(jsonPath("$.content[0].cashbackExpiraValor").value(5.0))
+                .andExpect(jsonPath("$.content[0].duplicado").doesNotExist());
+
+        mockMvc.perform(get("/crm/customers").principal(com("CRM_CUSTOMER_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].canalPreferido").value("MESA"))
+                .andExpect(jsonPath("$.content[0].cashback").value(12.5))
+                .andExpect(jsonPath("$.content[0].openBalance").isEmpty())
+                .andExpect(jsonPath("$.content[0].creditLimit").isEmpty())
+                .andExpect(jsonPath("$.content[0].cashbackExpiraEm").isEmpty());
+    }
+
+    @Test
+    void list_filtroEOrdemSemPermissao_saoIgnorados() throws Exception {
+        when(crmUseCase.listCustomerSummaries(any(CustomerFilter.class), eq(0), eq(20)))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0L, 0));
+
+        mockMvc.perform(get("/crm/customers").principal(com("CRM_CUSTOMER_READ"))
+                        .param("fiadoVencido", "true").param("cashbackMin", "5").param("deOlho", "true")
+                        .param("semComprarDias", "60").param("pedidosMin", "3")
+                        .param("sort", "openBalance").param("direction", "ASC"))
+                .andExpect(status().isOk());
+
+        verify(crmUseCase).listCustomerSummaries(argThat(f -> !f.criterios().fiado().vencido()
+                && f.criterios().cashback().min() == null && !f.criterios().cadastro().deOlho()
+                && f.criterios().recencia().semComprarDias() == 60
+                && f.criterios().valores().pedidos().min().intValue() == 3
+                && f.sort().equals("cadastradoEm") && !f.ascending()), eq(0), eq(20));
+    }
+
+    @Test
+    void list_filtroEOrdemComPermissao_chegamAoUseCase() throws Exception {
+        when(crmUseCase.listCustomerSummaries(any(CustomerFilter.class), eq(0), eq(20)))
+                .thenReturn(new PageResult<>(List.of(), 0, 20, 0L, 0));
+
+        mockMvc.perform(get("/crm/customers").principal(com("RECEIVABLE_READ"))
+                        .param("fiadoVencido", "true").param("sort", "overdueBalance")
+                        .param("canal", "MESA").param("canal", "BALCAO"))
+                .andExpect(status().isOk());
+
+        verify(crmUseCase).listCustomerSummaries(argThat(f -> f.criterios().fiado().vencido()
+                && f.criterios().compra().canais().equals(List.of("MESA", "BALCAO"))
+                && f.sort().equals("overdueBalance")), eq(0), eq(20));
+    }
+
+    @Test
+    void list_filtroInvalido_returns_400_comONomeDoParametro() throws Exception {
+        mockMvc.perform(get("/crm/customers").param("semComprarDias", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("semComprarDias")));
+    }
+
+    @Test
+    void filtros_returns_200() throws Exception {
+        when(crmUseCase.listCustomerFilterValues()).thenReturn(
+                new com.cernecommerce.core.domain.model.crm.ClienteFiltros(List.of("Balcão"), List.of("Recife")));
+
+        mockMvc.perform(get("/crm/customers/filtros"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.origens[0]").value("Balcão"))
+                .andExpect(jsonPath("$.cidades[0]").value("Recife"));
+    }
+
+    @Test
+    void bulkTag_vendedorSoVip_eAudita() throws Exception {
+        when(crmUseCase.changeTagInBulk(List.of(1L, 2L), 3L, false, true))
+                .thenReturn(new com.cernecommerce.core.domain.model.crm.TagEmLoteResultado(1, 1));
+
+        mockMvc.perform(post("/crm/customers/tags/bulk").principal(VENDEDOR)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerIds\":[1,2],\"tagId\":3,\"acao\":\"REMOVER\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alterados").value(1))
+                .andExpect(jsonPath("$.ignorados").value(1));
+
+        verify(publisher).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void bulkTag_maisDe500_returns_400() throws Exception {
+        String ids = java.util.stream.LongStream.rangeClosed(1, 501).mapToObj(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(","));
+
+        mockMvc.perform(post("/crm/customers/tags/bulk").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerIds\":[" + ids + "],\"tagId\":3,\"acao\":\"ADICIONAR\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(crmUseCase, never()).changeTagInBulk(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void exportCustomersCsv_soOsEscolhidos() throws Exception {
+        when(crmUseCase.listCustomersForExport(any(CustomerFilter.class))).thenReturn(List.of());
+
+        mockMvc.perform(get("/crm/customers/export").param("ids", "7").param("ids", "9").principal(AUTH))
+                .andExpect(status().isOk());
+
+        verify(crmUseCase).listCustomersForExport(
+                argThat((CustomerFilter f) -> List.of(7L, 9L).equals(f.criterios().ids())));
+    }
+
     @Test
     void list_sortInvalido_returns_400() throws Exception {
         mockMvc.perform(get("/crm/customers").param("sort", "cpf"))

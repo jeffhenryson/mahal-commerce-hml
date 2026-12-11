@@ -116,8 +116,8 @@ public class StockMovementRepositoryImpl implements StockMovementRepository {
      * subconsulta EXISTS no SKU do produto pai e no da variação, nunca por JOIN — um JOIN duplicaria a
      * linha a cada atributo da variação e quebraria a contagem da página. Cada termo é um OR entre SKU,
      * nome e atributos; os termos entre si são AND, então "menta zomo" acha "Zomo — Sabor: Menta".
-     * Os dois lados passam por unaccent(lower()) (V122); o termo vai como literal, como em
-     * CustomerSpecifications, para o Postgres não receber parâmetro sem tipo (EST-C024).
+     * Os dois lados passam por unaccent(lower()) (V122); o termo vai como literal
+     * para o Postgres não receber parâmetro sem tipo (EST-C024).
      */
     @Override
     @Transactional(readOnly = true)

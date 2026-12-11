@@ -3721,7 +3721,7 @@ Dia local da loja (America/Sao_Paulo); sem `date`, hoje.
 // Response 200 → CustomerResponse (tags reais do cliente) / 404 CUSTOMER_NOT_FOUND
 ```
 
-CRM-F010: só aqui (não na listagem) vêm `creditLimit`, `openBalance` e `overdueBalance` do "Marcar".
+CRM-F010: traz `creditLimit`, `openBalance` e `overdueBalance` do "Marcar".
 `creditLimit` (nunca nulo) é o teto total do cliente, se houver; senão, a soma dos limites efetivos
 de balcão e mesa (CRM-F011).
 
@@ -3747,18 +3747,64 @@ aqui, ela simplesmente não informa `customerId`.
 ### GET /crm/customers — Permissão: CRM_CUSTOMER_READ
 
 ```
-Query: search (opcional — filtra por nome ou contato, case-insensitive), page, size (máx. 100)
-// Response 200 → PageResult<CustomerResponse> — tags sempre [] aqui (evita N+1); use
-// GET /crm/customers/{id} ou GET /crm/customers/{id}/tags para as tags reais
+Query: search, estagio, segmento, origem, tagId, atencao, sort, direction, page, size (máx. 100) + filtros abaixo
+// Response 200 → PageResult<CustomerResponse>
+// 400 INVALID_FILTER → valor inválido; a mensagem traz o nome do parâmetro
 ```
+
+**CRM-F015.** Tudo opcional. Campos diferentes combinam com E; o mesmo parâmetro repetido, com OU. Datas `yyyy-MM-dd`
+em dias da loja (America/Sao_Paulo), faixas inclusivas.
+
+| Param | Regra |
+|---|---|
+| `periodo` | `SEMPRE` (padrão) ou `12M`: base de pedidos, gasto e ticket nos filtros, nos campos e na ordem. `ultimaCompraEm` é sempre de toda a história |
+| `semComprarDias`, `comprouNosDias`, `ultimaCompraDe`, `ultimaCompraAte` | Última compra. Quem nunca comprou fica fora |
+| `pedidosMin/Max`, `gastoMin/Max`, `ticketMin/Max` | Faixas |
+| `fiadoAberto`, `fiadoVencido`, `limiteEstourado` | `true`. Ignorados sem `RECEIVABLE_READ` |
+| `cashbackMin`, `cashbackExpiraDias` | Ignorados sem `CASHBACK_READ` |
+| `produtoSku`, `categoriaId`, `marcaId`, `canal` | Comprou algum. Variação conta no produto; item todo devolvido não conta |
+| `compradoDe`, `compradoAte` ou `compradoNosDias` | Janela dos quatro acima; sozinha não filtra |
+| `frequentaSalao`, `salaoDe`, `salaoAte` | Teve sessão de mesa paga |
+| `essenciaPropria` | Tem uso não estornado de essência própria |
+| `aniversarioMes`, `aniversarioDias` | 1 a 12; de hoje até daqui a N dias (0 a 365). Nascido em 29/02 entra no dia 28 fora do ano bissexto |
+| `cadastradoDe`, `cadastradoAte`, `cidade`, `semTagId`, `vip`, `semTelefone`, `semEmail`, `semCpf` | Cadastro. `cidade` sem acento e sem caixa |
+| `deOlho` | Qualquer marcação ativa. Ignorado sem permissão de ver a atenção |
+| `possiveisDuplicados` | `true`: só quem tem par na base, com os do mesmo grupo juntos |
+
+`sort`: `nome`, `email`, `cadastradoEm` (padrão), `estagio`, `ultimaCompraEm`, `pedidosCount`, `ltv`, `ticketMedio`,
+`openBalance`, `overdueBalance`, `cashback`, `cashbackExpiraEm`, `frequenciaDias`, `cidade`, `aniversario`. Nulos no fim
+nos dois sentidos; o id desempata. Ordem por fiado ou cashback sem a permissão volta à padrão.
+
+Cada item traz, além dos campos de sempre: `canalPreferido`, `frequenciaDias`; `creditLimit`, `openBalance` e
+`overdueBalance` (nulos sem `RECEIVABLE_READ`); `cashbackExpiraEm` e `cashbackExpiraValor` (nulos sem `CASHBACK_READ`);
+`duplicado: { grupo, motivos }` só com `possiveisDuplicados=true`. `ltv` e `ticketMedio` descontam o reembolso parcial.
+
+---
+
+### GET /crm/customers/filtros — Permissão: CRM_CUSTOMER_READ
+
+```
+// Response 200 → { "origens": ["Balcão"], "cidades": ["Recife"] }, os valores em uso
+```
+
+---
+
+### POST /crm/customers/tags/bulk — Permissão: CRM_CUSTOMER_MANAGE ou CRM_CUSTOMER_VIP_MANAGE
+
+```json
+{ "customerIds": [1, 2, 3], "tagId": 5, "acao": "ADICIONAR" }   // ou REMOVER; até 500 clientes
+// Response 200 → { "alterados": 2, "ignorados": 1 }
+// 404 TAG_NOT_FOUND / 403 TAG_NOT_ALLOWED (só CRM_CUSTOMER_VIP_MANAGE e a tag não é a VIP)
+```
+
+Idempotente: quem já está como pedido, não existe ou foi excluído conta em `ignorados`. Um evento de auditoria por chamada.
 
 ---
 
 ### GET /crm/customers/export — Permissão: CRM_CUSTOMER_EXPORT
 
 ```
-Query: search (opcional — mesmo filtro de GET /crm/customers, mas sem paginação: exporta todos
-os registros correspondentes, não só uma página)
+Query: os mesmos filtros e a mesma ordem de GET /crm/customers, sem paginação, mais ids (repetível, até 1000)
 // Response 200 → text/csv;charset=UTF-8, Content-Disposition: attachment; filename="clientes.csv"
 // Response 429 RATE_LIMIT_EXCEEDED → acima de 5 requisições/hora pelo mesmo usuário
 ```

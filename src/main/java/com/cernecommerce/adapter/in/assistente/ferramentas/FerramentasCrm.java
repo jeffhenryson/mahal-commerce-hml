@@ -120,14 +120,14 @@ public class FerramentasCrm implements ProvedorFerramentas {
         List<CustomerResponseDTO> clientes;
         long total;
         if (id != null) {
-            clientes = List.of(corpo(crm.getCustomer(id)));
+            clientes = List.of(corpo(crm.getCustomer(id, null)));
             total = 1;
         } else {
             CustomerStage estagio = enumOpcional(in, "estagio", CustomerStage.class);
             Long tagId = numero(in, "tagId");
             PageResult<CustomerResponseDTO> page = corpo(crm.listCustomers(texto(in, "busca", 100),
                     estagio == null ? null : List.of(estagio), null, null, tagId == null ? null : List.of(tagId),
-                    null, "nome", "ASC", 0, limite(in, 10, 20), null));
+                    null, "nome", "ASC", null, 0, limite(in, 10, 20), null));
             clientes = page.content();
             total = page.totalElements();
         }
@@ -223,7 +223,7 @@ public class FerramentasCrm implements ProvedorFerramentas {
         if (!operacao.equals("ADICIONAR") && !operacao.equals("REMOVER")) {
             throw new EntradaInvalida("'operacao' deve ser ADICIONAR ou REMOVER");
         }
-        CustomerResponseDTO cliente = corpo(crm.getCustomer(clienteId));
+        CustomerResponseDTO cliente = corpo(crm.getCustomer(clienteId, null));
         String tag = corpo(crm.listTags()).stream().filter(t -> t.getId() == tagId).map(TagSummaryResponseDTO::getNome)
                 .findFirst().orElseThrow(() -> new EntradaInvalida("Tag " + tagId + " não existe"));
         boolean adicionar = operacao.equals("ADICIONAR");
@@ -241,7 +241,7 @@ public class FerramentasCrm implements ProvedorFerramentas {
         long clienteId = numeroObrigatorio(in, "clienteId");
         // O texto vem do modelo: passa pela mesma limpeza do texto do usuário antes de virar parâmetro.
         String texto = PiiSanitizer.limpar(textoObrigatorio(in, "texto", 2000));
-        CustomerResponseDTO cliente = corpo(crm.getCustomer(clienteId));
+        CustomerResponseDTO cliente = corpo(crm.getCustomer(clienteId, null));
         ObjectNode params = objeto().put("clienteId", clienteId).put("texto", texto);
         return ResultadoFerramenta.proposta(new AcaoProposta(NOTA_CLIENTE, params.toString(),
                 "Registrar observação", List.of(AssistenteCampoDTO.de("Cliente", cliente.getNome()),

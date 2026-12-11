@@ -26,7 +26,8 @@ public class CustomerResponseDTO {
     private LocalDate dataNascimento;
 
     @Schema(description = "Pendência 8 — soma do líquido dos pedidos pagos (PAGO, SEPARADO, ENVIADO, ENTREGUE, "
-            + "CONCLUIDO, RESERVADO). Real na lista e no GET por id; nulo só em respostas de escrita (POST/PUT/PATCH), "
+            + "CONCLUIDO, RESERVADO). Desconta o reembolso parcial. Na lista, do `periodo` pedido; no GET "
+            + "por id, de sempre. Nulo só em respostas de escrita (POST/PUT/PATCH), "
             + "que não recalculam.", nullable = true)
     private BigDecimal ltv;
 
@@ -66,14 +67,37 @@ public class CustomerResponseDTO {
 
     @Schema(description = "CRM-F010 — limite de crédito do \"Marcar\": o teto total do cliente, se houver; senão, "
             + "a soma dos limites efetivos de balcão e mesa (CRM-F011). O detalhe por canal está em "
-            + "on-account-eligibility.limitsByChannel. Só no GET por id.")
+            + "on-account-eligibility.limitsByChannel. No GET por id e, com RECEIVABLE_READ, na lista.",
+            nullable = true)
     private BigDecimal creditLimit;
 
-    @Schema(description = "CRM-F010 — saldo marcado em aberto. Só no GET por id.")
+    @Schema(description = "CRM-F010 — saldo marcado em aberto. No GET por id e, com RECEIVABLE_READ, na lista.",
+            nullable = true)
     private BigDecimal openBalance;
 
-    @Schema(description = "CRM-F010 — parte do saldo em aberto já vencida. Só no GET por id.")
+    @Schema(description = "CRM-F010 — parte do saldo em aberto já vencida. No GET por id e, com RECEIVABLE_READ, "
+            + "na lista.", nullable = true)
     private BigDecimal overdueBalance;
+
+    @Schema(description = "CRM-F015 — próximo dia em que algum cashback disponível vence. Nulo sem vencimento ou sem "
+            + "CASHBACK_READ.", nullable = true)
+    private LocalDate cashbackExpiraEm;
+
+    @Schema(description = "CRM-F015 — quanto vence em cashbackExpiraEm, já sem o que foi resgatado.", nullable = true)
+    private BigDecimal cashbackExpiraValor;
+
+    @Schema(description = "CRM-F015 — canal com mais pedidos pagos (no empate, o mais recente): BALCAO, MESA ou "
+            + "MARKETPLACE.", nullable = true, example = "BALCAO")
+    private String canalPreferido;
+
+    @Schema(description = "CRM-F015 — média de dias entre compras, contando uma por dia. Nulo com menos de 3 dias "
+            + "de compra.", nullable = true)
+    private Integer frequenciaDias;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "CRM-F015 — só com possiveisDuplicados=true: `grupo` é o menor id do grupo e `motivos`, "
+            + "TELEFONE e/ou NOME.", nullable = true)
+    private com.cernecommerce.core.domain.model.crm.DetectorDuplicados.Duplicado duplicado;
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     @Schema(description = "V231 — cliente \"de olho\": só nas respostas internas, e ausente sem marcação ativa.",

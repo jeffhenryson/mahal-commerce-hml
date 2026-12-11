@@ -312,6 +312,11 @@ class ThymeleafEmailRendererTest {
         TemplatedEmailAdapter adapter = new TemplatedEmailAdapter(15, "s", "http://front", "http://front/troca",
                 renderer, new SimpleMeterRegistry()) {
             @Override
+            public com.cernecommerce.core.domain.model.notification.EmailChannelStatus channelStatus() {
+                return com.cernecommerce.core.domain.model.notification.EmailChannelStatus.of(true, "TESTE", "ok");
+            }
+
+            @Override
             protected void deliver(String to, String subject, String html, String type) {
                 enviados.add(html);
             }

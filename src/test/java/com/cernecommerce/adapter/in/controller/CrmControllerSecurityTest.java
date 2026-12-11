@@ -1051,4 +1051,45 @@ public class CrmControllerSecurityTest {
                         .with(user("ana").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_READ"))))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void filtrosETagEmLote_semPermissao_returns_403() throws Exception {
+        mockMvc.perform(get("/crm/customers/filtros")
+                        .with(user("ana").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_LOOKUP"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/crm/customers/tags/bulk")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerIds\":[1],\"tagId\":1,\"acao\":\"ADICIONAR\"}")
+                        .with(user("ana").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_READ"))))
+                .andExpect(status().isForbidden());
+    }
+
+    /** "filtros" e "tags" não podem ser lidos como o id de {@code /crm/customers/{id}}. */
+    @Test
+    void filtrosETagEmLote_comPermissao_returns_200() throws Exception {
+        Long customerId = givenCustomer();
+        Long tagId = givenTag();
+        mockMvc.perform(get("/crm/customers/filtros")
+                        .with(user("ana").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_READ"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.origens").isArray());
+        mockMvc.perform(post("/crm/customers/tags/bulk")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerIds\":[" + customerId + "],\"tagId\":" + tagId
+                                + ",\"acao\":\"ADICIONAR\"}")
+                        .with(user("gerente").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_MANAGE"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alterados").value(1));
+    }
+
+    @Test
+    void listaComTodosOsFiltrosDeFiadoECashback_returns_200() throws Exception {
+        givenCustomer();
+        mockMvc.perform(get("/crm/customers").param("fiadoAberto", "false").param("sort", "cashbackExpiraEm")
+                        .with(user("ana").authorities(new SimpleGrantedAuthority("CRM_CUSTOMER_READ"),
+                                new SimpleGrantedAuthority("RECEIVABLE_READ"),
+                                new SimpleGrantedAuthority("CASHBACK_READ"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].openBalance").isNumber());
+    }
 }

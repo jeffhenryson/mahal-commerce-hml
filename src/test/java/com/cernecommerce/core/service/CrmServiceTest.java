@@ -690,39 +690,63 @@ class CrmServiceTest {
     }
 
     @Test
-    void listCustomerSummaries_montaNumerosEmLotePorPagina() {
+    void listCustomerSummaries_montaAPaginaNaOrdemDaConsulta() {
         com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository insights =
                 mock(com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository.class);
+        com.cernecommerce.core.ports.out.crm.ClienteListaQuery lista =
+                mock(com.cernecommerce.core.ports.out.crm.ClienteListaQuery.class);
+        com.cernecommerce.core.ports.out.SystemConfigPort config =
+                mock(com.cernecommerce.core.ports.out.SystemConfigPort.class);
+        when(config.getDecimal(any(), any())).thenAnswer(inv -> inv.getArgument(1));
+        when(config.getDecimal(eq("pdv.on-account.default-credit-limit"), any())).thenReturn(new BigDecimal("50"));
+        when(config.getDecimal(eq("pdv.on-account.default-credit-limit.mesa"), any())).thenReturn(BigDecimal.TEN);
         crmService.setInsights(insights);
+        crmService.setClienteLista(lista, config);
         Customer ana = Customer.of(1L, "Ana", "11999990000", null, null, null, Instant.now(), CustomerStage.NOVO_LEAD);
         Customer bia = Customer.of(2L, "Bia", "11999990001", null, null, null, Instant.now(), CustomerStage.NOVO_LEAD);
         com.cernecommerce.core.domain.model.crm.CustomerFilter filter =
                 com.cernecommerce.core.domain.model.crm.CustomerFilter.searchOnly(null);
-        when(customerRepository.findAll(filter, 0, 20)).thenReturn(new PageResult<>(List.of(ana, bia), 0, 20, 2L, 1));
         Instant ultima = Instant.parse("2026-10-30T12:00:00Z");
-        when(insights.statsFor(List.of(1L, 2L))).thenReturn(Map.of(1L,
-                new com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository.CustomerStats(1L,
-                        new BigDecimal("300.00"), 3, ultima)));
-        when(insights.cashbackAvailableFor(eq(List.of(1L, 2L)), any())).thenReturn(Map.of(1L, new BigDecimal("9.90")));
-        when(insights.tagNamesFor(List.of(1L, 2L))).thenReturn(Map.of(2L, List.of("VIP")));
+        when(lista.listar(argThat(q -> q != null && q.filtro().equals(filter)
+                && q.limiteBalcao().compareTo(new BigDecimal("50")) == 0
+                && q.limiteMesa().compareTo(BigDecimal.TEN) == 0), eq(0), eq(20)))
+                .thenReturn(new PageResult<>(List.of(metricas(2L, "0", 0, null), metricas(1L, "300.00", 3, ultima)),
+                        0, 20, 2L, 1));
+        when(customerRepository.findByIds(List.of(2L, 1L))).thenReturn(List.of(ana, bia));
+        when(insights.tagNamesFor(List.of(2L, 1L))).thenReturn(Map.of(2L, List.of("VIP")));
 
         PageResult<com.cernecommerce.core.domain.model.crm.CustomerSummary> page =
                 crmService.listCustomerSummaries(filter, 0, 20);
 
+        assertThat(page.totalElements()).isEqualTo(2);
         var first = page.content().get(0);
-        assertThat(first.ltv()).isEqualByComparingTo("300.00");
-        assertThat(first.pedidosCount()).isEqualTo(3);
-        assertThat(first.ticketMedio()).isEqualByComparingTo("100.00");
-        assertThat(first.ultimaCompraEm()).isEqualTo(ultima);
-        assertThat(first.cashback()).isEqualByComparingTo("9.90");
+        assertThat(first.customer().nome()).isEqualTo("Bia");
+        assertThat(first.tags()).containsExactly("VIP");
+        assertThat(first.pedidosCount()).isZero();
+        assertThat(first.ultimaCompraEm()).isNull();
         var second = page.content().get(1);
-        assertThat(second.ltv()).isEqualByComparingTo("0");
-        assertThat(second.pedidosCount()).isZero();
-        assertThat(second.ultimaCompraEm()).isNull();
-        assertThat(second.tags()).containsExactly("VIP");
+        assertThat(second.ltv()).isEqualByComparingTo("300.00");
+        assertThat(second.ultimaCompraEm()).isEqualTo(ultima);
+        assertThat(second.metricas().canalPreferido()).isEqualTo("BALCAO");
         // Uma consulta de cada por página, não uma por linha.
-        verify(insights).statsFor(List.of(1L, 2L));
-        verify(insights).tagNamesFor(List.of(1L, 2L));
+        verify(insights).tagNamesFor(List.of(2L, 1L));
+    }
+
+    private static com.cernecommerce.core.domain.model.crm.ClienteMetricas metricas(Long id, String ltv, long pedidos,
+            Instant ultima) {
+        return new com.cernecommerce.core.domain.model.crm.ClienteMetricas(id, new BigDecimal(ltv), pedidos,
+                BigDecimal.ZERO, ultima, null, "BALCAO", BigDecimal.ZERO, null, null, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO);
+    }
+
+    @Test
+    void changeTagInBulk_quemSoGerenciaVip_naoMexeEmOutraTag() {
+        when(tagRepository.findById(5L)).thenReturn(Optional.of(Tag.of(5L, "Atacado")));
+
+        assertThatThrownBy(() -> crmService.changeTagInBulk(List.of(1L), 5L, true, true))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.crm.TagNotAllowedException.class);
+
+        verify(customerTagRepository, never()).associateAll(any(), any());
     }
 
     @Test

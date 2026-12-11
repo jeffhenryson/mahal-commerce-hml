@@ -1,5 +1,10 @@
 package com.cernecommerce.adapter.in.controller;
 
+import com.cernecommerce.adapter.in.dtos.request.BulkTagRequest;
+import com.cernecommerce.adapter.in.dtos.request.ClienteListaParams;
+import com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException;
+import com.cernecommerce.core.domain.model.crm.ClienteFiltros;
+import com.cernecommerce.core.domain.model.crm.TagEmLoteResultado;
 import com.cernecommerce.core.domain.model.crm.CustomerStage;
 import com.cernecommerce.core.domain.model.crm.CustomerSummary;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
@@ -266,9 +271,11 @@ public class CrmController {
     })
     @GetMapping("/customers/{id}")
     @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
-    public ResponseEntity<CustomerResponseDTO> getCustomer(@PathVariable Long id) {
+    public ResponseEntity<CustomerResponseDTO> getCustomer(@PathVariable Long id,
+            Authentication authentication) {
         // Pendência 8 — LTV, pedidos, ticket médio, última compra, cashback e tags reais.
-        CustomerResponseDTO dto = atencaoEnricher.cliente(converter.toResponse(crmUseCase.getCustomerSummary(id)));
+        CustomerResponseDTO dto = atencaoEnricher.cliente(converter.toResponse(crmUseCase.getCustomerSummary(id),
+                verFiado(authentication), verCashback(authentication)));
         // CRM-F010 — saldo do "Marcar" na ficha.
         ReceivableUseCase.CustomerBalance balance = receivableUseCase.balance(id);
         dto.setCreditLimit(balance.creditLimit());
@@ -280,14 +287,19 @@ public class CrmController {
     @Operation(summary = "Lista clientes paginados, com filtros e ordem",
             description = "Pendência 7/8. `search` livre (nome/email sem acento, telefone, CPF). Filtros repetíveis "
                     + "(`?estagio=NOVO_LEAD&estagio=QUALIFICADO`): OU dentro do mesmo campo, E entre campos. "
-                    + "`origem` compara sem caixa. `sort` = nome|email|cadastradoEm|estagio, `direction` = ASC|DESC "
-                    + "(padrão cadastradoEm DESC); o id desempata. `totalElements` já filtrado. Cada linha traz ltv, "
+                    + "`origem` compara sem caixa. `sort` = nome|email|cadastradoEm|estagio|ultimaCompraEm|"
+                    + "pedidosCount|ltv|ticketMedio|openBalance|overdueBalance|cashback|cashbackExpiraEm|"
+                    + "frequenciaDias|cidade|aniversario, `direction` = ASC|DESC (padrão cadastradoEm DESC); nulos no "
+                    + "fim nos dois sentidos e o id desempata. `totalElements` já filtrado. Cada linha traz ltv, "
                     + "pedidosCount, ticketMedio, ultimaCompraEm, cashback e tags reais, montados em lote. `atencao` "
                     + "(OBSERVAR|SUSPEITO|CONFIRMADO, repetível) filtra os clientes \"de olho\"; sem "
-                    + "CRM_CUSTOMER_ATENCAO_READ ou _MANAGE é ignorado.")
+                    + "CRM_CUSTOMER_ATENCAO_READ ou _MANAGE é ignorado. CRM-F015: filtro, ordem e campos de fiado pedem "
+                    + "RECEIVABLE_READ, e os de cashback, CASHBACK_READ; sem a permissão o filtro e a ordem são "
+                    + "ignorados e os campos saem nulos. Valor inválido: 400 INVALID_FILTER com o nome do parâmetro. "
+                    + "Com `possiveisDuplicados=true`, os do mesmo grupo vêm juntos, acima do `sort`.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK"),
-            @ApiResponse(responseCode = "400", description = "sort, direction, estagio ou segmento inválidos",
+            @ApiResponse(responseCode = "400", description = "INVALID_FILTER — parâmetro inválido, com o nome dele",
                     content = @Content),
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
     })
@@ -302,16 +314,19 @@ public class CrmController {
             @RequestParam(required = false) List<com.cernecommerce.core.domain.model.crm.NivelAtencao> atencao,
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String direction,
+            @org.springdoc.core.annotations.ParameterObject ClienteListaParams criterios,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
-        // V231 — sem permissão de ver a atenção, o filtro é ignorado.
-        CustomerFilter filter = filter(search, estagio, segmento, origem, tagId, sort, direction)
-                .comAtencao(ClienteAtencaoController.podeVer(authentication) ? atencao : null);
+        CustomerFilter filter = permitido(filter(search, estagio, segmento, origem, tagId, sort, direction)
+                .comAtencao(atencao).comCriterios(ClienteFiltroParser.parse(criterios)), authentication);
+        boolean verFiado = verFiado(authentication);
+        boolean verCashback = verCashback(authentication);
         PageResult<CustomerSummary> result = crmUseCase.listCustomerSummaries(filter, Math.max(page, 0),
                 Math.min(Math.max(size, 1), 100));
         PageResult<CustomerResponseDTO> response = new PageResult<>(
-                atencaoEnricher.clientes(result.content().stream().map(converter::toResponse).toList()),
+                atencaoEnricher.clientes(result.content().stream()
+                        .map(c -> converter.toResponse(c, verFiado, verCashback)).toList()),
                 result.page(), result.size(), result.totalElements(), result.totalPages());
         return ResponseEntity.ok(response);
     }
@@ -354,18 +369,55 @@ public class CrmController {
         Boolean ascending = null;
         if (direction != null && !direction.isBlank()) {
             if (!direction.equalsIgnoreCase("ASC") && !direction.equalsIgnoreCase("DESC")) {
-                throw new IllegalArgumentException("direction deve ser ASC ou DESC");
+                throw new InvalidCustomerFilterException("direction", "use ASC ou DESC");
             }
             ascending = direction.equalsIgnoreCase("ASC");
         }
         return new CustomerFilter(search, estagio, segmento, origem, tagId, sort, ascending);
     }
 
+    /** Filtro e ordem por dado que o usuário não pode ver são ignorados, não recusados (V231). */
+    private static CustomerFilter permitido(CustomerFilter filter, Authentication authentication) {
+        CustomerFilter out = filter;
+        if (!ClienteAtencaoController.podeVer(authentication)) {
+            out = out.comAtencao(null).comCriterios(out.criterios().semDeOlho());
+        }
+        if (!verFiado(authentication)) {
+            out = out.comCriterios(out.criterios().semFiado());
+            out = CustomerFilter.SORT_FIADO.contains(out.sort()) ? out.comOrdemPadrao() : out;
+        }
+        if (!verCashback(authentication)) {
+            out = out.comCriterios(out.criterios().semCashback());
+            out = CustomerFilter.SORT_CASHBACK.contains(out.sort()) ? out.comOrdemPadrao() : out;
+        }
+        return out;
+    }
+
+    private static boolean verFiado(Authentication authentication) {
+        return AuthUtils.hasAuthority(authentication, "RECEIVABLE_READ");
+    }
+
+    private static boolean verCashback(Authentication authentication) {
+        return AuthUtils.hasAuthority(authentication, "CASHBACK_READ");
+    }
+
+    @Operation(summary = "Origens e cidades em uso no cadastro, para os filtros da lista (CRM-F015)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/customers/filtros")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
+    public ResponseEntity<ClienteFiltros> listCustomerFilterValues() {
+        return ResponseEntity.ok(crmUseCase.listCustomerFilterValues());
+    }
+
     private static CrmUseCase.CustomerExtras extras(CustomerRequest request) {
         return new CrmUseCase.CustomerExtras(request.getCidade(), request.getAvatarUrl());
     }
 
-    @Operation(summary = "Exporta a listagem de clientes em CSV — não paginado, mesmos filtros e ordem de listCustomers")
+    @Operation(summary = "Exporta a listagem de clientes em CSV — não paginado, mesmos filtros e ordem de listCustomers",
+            description = "`ids` (repetível, até 1000) exporta só os clientes escolhidos.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "OK", content = @Content(mediaType = "text/csv")),
             @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
@@ -377,11 +429,16 @@ public class CrmController {
             @RequestParam(required = false) List<String> segmento,
             @RequestParam(required = false) List<String> origem,
             @RequestParam(required = false) List<Long> tagId,
+            @RequestParam(required = false) List<com.cernecommerce.core.domain.model.crm.NivelAtencao> atencao,
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String direction,
+            @org.springdoc.core.annotations.ParameterObject ClienteListaParams criterios,
+            @RequestParam(required = false) List<String> ids,
             Authentication authentication) {
-        List<Customer> customers = crmUseCase.listCustomersForExport(
-                filter(search, estagio, segmento, origem, tagId, sort, direction));
+        List<Customer> customers = crmUseCase.listCustomersForExport(permitido(
+                filter(search, estagio, segmento, origem, tagId, sort, direction).comAtencao(atencao)
+                        .comCriterios(ClienteFiltroParser.parse(criterios)
+                                .comIds(ClienteFiltroParser.idsDoExport(ids))), authentication));
         String csv = csvConverter.toCsv(customers);
         byte[] body = withUtf8Bom(csv);
         publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_LIST_EXPORTED,
@@ -708,6 +765,29 @@ public class CrmController {
                 authentication.getName(),
                 Map.of("customerId", String.valueOf(id), "tagId", String.valueOf(tagId))));
         return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "Põe ou tira uma tag de vários clientes (CRM-F015)",
+            description = "Até 500 por vez. Idempotente: quem já está como pedido, não existe ou foi excluído conta em "
+                    + "`ignorados`. Mesma permissão da tag individual: com CRM_CUSTOMER_VIP_MANAGE, só a tag VIP.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "Lista vazia ou com mais de 500", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Tag não encontrada", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão, ou TAG_NOT_ALLOWED", content = @Content)
+    })
+    @PostMapping("/customers/tags/bulk")
+    @PreAuthorize("hasAnyAuthority('CRM_CUSTOMER_MANAGE', 'CRM_CUSTOMER_VIP_MANAGE')")
+    public ResponseEntity<TagEmLoteResultado> changeTagInBulk(@Valid @RequestBody BulkTagRequest request,
+            Authentication authentication) {
+        boolean adicionar = request.acao() == BulkTagRequest.Acao.ADICIONAR;
+        TagEmLoteResultado resultado = crmUseCase.changeTagInBulk(request.customerIds(), request.tagId(), adicionar,
+                onlyVipTag(authentication));
+        publisher.publishEvent(AuditEvent.of(
+                adicionar ? EventType.CUSTOMER_TAG_ADDED : EventType.CUSTOMER_TAG_REMOVED, authentication.getName(),
+                Map.of("tagId", String.valueOf(request.tagId()), "customerIds", request.customerIds().toString(),
+                        "alterados", String.valueOf(resultado.alterados()))));
+        return ResponseEntity.ok(resultado);
     }
 
     @Operation(summary = "Lista as tags associadas a um cliente")
