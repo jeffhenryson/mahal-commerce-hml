@@ -113,12 +113,18 @@ class AssistenteIT {
                 .andReturn();
         long limite = System.currentTimeMillis() + 5000;
         String corpo = r.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        while (System.currentTimeMillis() < limite && !corpo.contains("event:fim") && !corpo.contains("event:erro")) {
+        while (System.currentTimeMillis() < limite && !terminou(corpo)) {
             Thread.sleep(25);
             corpo = r.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         }
-        assertThat(corpo).as("stream terminou").containsAnyOf("event:fim", "event:erro");
+        assertThat(terminou(corpo)).as("stream terminou: %s", corpo).isTrue();
         return corpo;
+    }
+
+    /** O evento final chegou inteiro. O nome sai antes do {@code data:}, então só achar "event:fim" não basta. */
+    private static boolean terminou(String corpo) {
+        int inicio = Math.max(corpo.indexOf("event:fim\n"), corpo.indexOf("event:erro\n"));
+        return inicio >= 0 && corpo.indexOf("\n\n", inicio) >= 0;
     }
 
     private static String corpoMensagem(String texto, String substituirDesde) throws Exception {
