@@ -187,4 +187,21 @@ class CampaignAutomationTest {
         assertThat(header.authLast4()).isEqualTo("9876");
         assertThat(header.toString()).doesNotContain("k-9876");
     }
+
+    private static CampaignAutomation comSegmento(CampaignTrigger gatilho, AutomationEvent evento,
+            CustomerStage estagio) {
+        return new CampaignAutomation(1L, "Promo", gatilho, evento, estagio, CampaignChannel.EMAIL, "Oi", true,
+                Instant.now(), null, null, 7L);
+    }
+
+    @Test
+    void segmentoSalvo_valeEmManualEEvento_nuncaComOEstagio() {
+        assertThat(comSegmento(CampaignTrigger.MANUAL, null, null).withAtiva(false).segmentoSalvoId()).isEqualTo(7L);
+        assertThat(comSegmento(CampaignTrigger.EVENTO, AutomationEvent.CLIENTE_CRIADO, null).segmentoSalvoId())
+                .isEqualTo(7L);
+        assertThatThrownBy(() -> comSegmento(CampaignTrigger.MANUAL, null, CustomerStage.NOVO_LEAD))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("não os dois");
+        assertThatThrownBy(() -> comSegmento(CampaignTrigger.ENTRADA_ESTAGIO, null, CustomerStage.NOVO_LEAD))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("segmentoSalvoId");
+    }
 }

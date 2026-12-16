@@ -29,8 +29,11 @@ public class CampaignAutomationRequest {
     @Schema(description = "Obrigatório quando gatilho = EVENTO.")
     private AutomationEvent evento;
 
-    @Schema(description = "Obrigatório em MANUAL e ENTRADA_ESTAGIO; em EVENTO é filtro opcional (null = qualquer estágio).")
+    @Schema(description = "O estágio. Obrigatório em ENTRADA_ESTAGIO e, sem segmentoSalvoId, em MANUAL; em EVENTO é filtro opcional (null = qualquer estágio).")
     private CustomerStage segmentoAlvo;
+
+    @Schema(description = "Segmento salvo como público, no lugar de segmentoAlvo (nunca os dois). Vale em MANUAL e, como filtro, em EVENTO; não vale em ENTRADA_ESTAGIO.")
+    private Long segmentoSalvoId;
 
     @NotNull
     private CampaignChannel canal;

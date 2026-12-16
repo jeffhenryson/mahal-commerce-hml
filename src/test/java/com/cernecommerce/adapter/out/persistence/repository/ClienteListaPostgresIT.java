@@ -83,4 +83,19 @@ class ClienteListaPostgresIT extends ClienteListaJdbcIT {
         System.out.println("Base de clientes, 5 mil clientes e 50 mil pedidos, em ms: " + tempos);
         assertThat(tempos.get(5)).isLessThan(300);
     }
+
+    /** V240: o que o H2 dos testes não tem. */
+    @Test
+    void segmentoSalvo_nomeUnicoSemCaixa_eUmPublicoSoNaAutomacao() {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM role_permissions rp"
+                + " JOIN permissions p ON p.id = rp.permission_id JOIN roles r ON r.id = rp.role_id"
+                + " WHERE p.name = 'CRM_SEGMENT_MANAGE' AND r.name = 'ROLE_ADMIN'", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_constraint"
+                + " WHERE conname = 'ck_campaign_automations_um_publico'", Integer.class)).isEqualTo(1);
+
+        String insert = "INSERT INTO customer_segment (nome, criterios, created_by) VALUES (?, '{}', 'teste')";
+        jdbc.update(insert, "Sumidos");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(insert, "SUMIDOS"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
 }

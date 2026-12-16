@@ -132,7 +132,7 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
                 && automation.webhookUrl() == null;
         // V231 — cliente "de olho" não recebe campanha (crm.atencao.excluir-de-campanhas).
         Set<Long> foraDeCampanhas = clienteAtencao.foraDeCampanhas();
-        return customerRepository.findByEstagio(automation.segmentoAlvo()).stream()
+        return publico(automation).stream()
                 .filter(customer -> !foraDeCampanhas.contains(customer.id()))
                 .map(customer -> {
                     if (legacyWithoutWebhook) {
@@ -145,6 +145,33 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
                             outcome.status(), Instant.now(), null, outcome.error(), null));
                 })
                 .toList();
+    }
+
+    private com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos;
+
+    /** Fatia E do CRM: automação com segmento salvo como público. */
+    public void setSegmentosSalvos(com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos) {
+        this.segmentosSalvos = segmentosSalvos;
+    }
+
+    private List<Customer> publico(CampaignAutomation automation) {
+        if (automation.segmentoSalvoId() == null) {
+            return customerRepository.findByEstagio(automation.segmentoAlvo());
+        }
+        // O segmento inteiro: quem dispara pode não ver o fiado, mas o público não pode crescer por isso.
+        List<Long> ids = segmentosSalvos.clientes(automation.segmentoSalvoId(), filtro -> filtro).orElse(List.of());
+        List<Customer> clientes = new java.util.ArrayList<>();
+        for (int i = 0; i < ids.size(); i += SegmentoSalvoService.BuscaClientes.MAX_IDS_NA_CONSULTA) {
+            clientes.addAll(customerRepository.findByIds(
+                    ids.subList(i, Math.min(i + SegmentoSalvoService.BuscaClientes.MAX_IDS_NA_CONSULTA, ids.size()))));
+        }
+        return clientes;
+    }
+
+    /** O filtro opcional do gatilho EVENTO: estágio ou segmento salvo. */
+    private boolean aceita(CampaignAutomation automation, Customer customer) {
+        return automation.acceptsStage(customer.estagio()) && (automation.segmentoSalvoId() == null
+                || segmentosSalvos.contem(automation.segmentoSalvoId(), customer.id()));
     }
 
     @Override
@@ -198,7 +225,7 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
 
         for (CampaignAutomation automation : candidates) {
             if (cliente != null && occurrence.gatilho() == CampaignTrigger.EVENTO
-                    && !automation.acceptsStage(customer.estagio())) {
+                    && !aceita(automation, customer)) {
                 continue;
             }
             dispatchOne(automation, occurrence, cliente, context);

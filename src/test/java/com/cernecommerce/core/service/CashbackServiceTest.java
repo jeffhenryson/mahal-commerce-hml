@@ -639,4 +639,106 @@ class CashbackServiceTest {
                 org.mockito.ArgumentMatchers.any());
         org.assertj.core.api.Assertions.assertThat(saldo.available()).isEqualByComparingTo("20.00");
     }
+
+    // ── Fatia C das fichas — revogação do pedido e próximo vencimento ───────────────────────
+
+    private static com.cernecommerce.core.domain.model.cashback.CashbackEntry ganhoDoPedido(Long id, Long orderId,
+            String valor) {
+        return com.cernecommerce.core.domain.model.cashback.CashbackEntry.of(id, 1L, orderId, id + 100,
+                com.cernecommerce.core.domain.model.cashback.CashbackEntryType.EARNED, new BigDecimal(valor),
+                java.time.Instant.now(), null, null, java.time.Instant.now());
+    }
+
+    @Test
+    void revokeOrder_revogaSoOsGanhosVivosDoPedido_comMotivo() {
+        when(customerRepository.findById(1L)).thenReturn(java.util.Optional.of(
+                com.cernecommerce.core.domain.model.crm.Customer.create("Ana", "11999990000", null, null, null)));
+        when(cashbackEntryRepository.findEarnedNotReversedByCustomerId(1L)).thenReturn(List.of(
+                ganhoDoPedido(1L, 77L, "0.75"), ganhoDoPedido(2L, 77L, "0.75"), ganhoDoPedido(3L, 78L, "5.00")));
+        when(cashbackEntryRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(cashbackEntryRepository.sumAvailableByCustomerId(eq(1L), any())).thenReturn(new BigDecimal("5.00"));
+
+        var resultado = cashbackService.revokeOrder(1L, 77L, "Venda cancelada");
+
+        assertThat(resultado.total()).isEqualByComparingTo("1.50");
+        assertThat(resultado.saldo()).isEqualByComparingTo("5.00");
+        var gravados = org.mockito.ArgumentCaptor.forClass(
+                com.cernecommerce.core.domain.model.cashback.CashbackEntry.class);
+        verify(cashbackEntryRepository, times(2)).save(gravados.capture());
+        assertThat(gravados.getAllValues()).extracting(
+                        com.cernecommerce.core.domain.model.cashback.CashbackEntry::reversesEntryId,
+                        com.cernecommerce.core.domain.model.cashback.CashbackEntry::revokeReason)
+                .containsExactly(tuple(1L, "Venda cancelada"), tuple(2L, "Venda cancelada"));
+        verify(cashbackEntryRepository).lockCustomer(1L);
+    }
+
+    @Test
+    void revokeOrder_semGanhoVivo_e409_semGravarNada() {
+        when(customerRepository.findById(1L)).thenReturn(java.util.Optional.of(
+                com.cernecommerce.core.domain.model.crm.Customer.create("Ana", "11999990000", null, null, null)));
+        when(cashbackEntryRepository.findEarnedNotReversedByCustomerId(1L))
+                .thenReturn(List.of(ganhoDoPedido(3L, 78L, "5.00")));
+
+        assertThatThrownBy(() -> cashbackService.revokeOrder(1L, 77L, "Venda cancelada"))
+                .isInstanceOf(com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException.class);
+        verify(cashbackEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void revokeEntry_comMotivo_guardaNoEstorno() {
+        when(customerRepository.findById(1L)).thenReturn(java.util.Optional.of(
+                com.cernecommerce.core.domain.model.crm.Customer.create("Ana", "11999990000", null, null, null)));
+        when(cashbackEntryRepository.findById(5L)).thenReturn(java.util.Optional.of(ganho(5L, 1L)));
+        when(cashbackEntryRepository.isReversed(5L)).thenReturn(false);
+        when(cashbackEntryRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var estorno = cashbackService.revokeEntry(1L, 5L, "Lançado errado");
+
+        assertThat(estorno.revokeReason()).isEqualTo("Lançado errado");
+        assertThat(estorno.reason()).isNull();
+    }
+
+    @Test
+    void getCustomerBalance_proximoVencimento_somaASobraDoMesmoDia() {
+        java.time.Instant agora = java.time.Instant.now();
+        java.time.Instant cedo = agora.plus(java.time.Duration.ofDays(3));
+        java.time.Instant tarde = agora.plus(java.time.Duration.ofDays(40));
+        when(customerRepository.findById(1L)).thenReturn(java.util.Optional.of(
+                com.cernecommerce.core.domain.model.crm.Customer.create("Ana", "11999990000", null, null, null)));
+        when(cashbackEntryRepository.sumAvailableByCustomerId(eq(1L), any())).thenReturn(new BigDecimal("9.00"));
+        when(cashbackEntryRepository.sumPendingByCustomerId(eq(1L), any())).thenReturn(BigDecimal.ZERO);
+        when(cashbackEntryRepository.sumExpiringSoonByCustomerId(eq(1L), any(), any())).thenReturn(BigDecimal.ZERO);
+        java.time.Instant criado = agora.minus(java.time.Duration.ofDays(10));
+        when(cashbackEntryRepository.findRedeemableEarned(eq(1L), any())).thenReturn(List.of(
+                new com.cernecommerce.core.domain.model.cashback.RedeemableEarning(
+                        com.cernecommerce.core.domain.model.cashback.CashbackEntry.earned(1L, 7L, 1L,
+                                new BigDecimal("2.00"), criado, criado, tarde), new BigDecimal("2.00")),
+                new com.cernecommerce.core.domain.model.cashback.RedeemableEarning(
+                        com.cernecommerce.core.domain.model.cashback.CashbackEntry.earned(1L, 8L, 2L,
+                                new BigDecimal("4.00"), criado, criado, cedo), new BigDecimal("3.00")),
+                new com.cernecommerce.core.domain.model.cashback.RedeemableEarning(
+                        com.cernecommerce.core.domain.model.cashback.CashbackEntry.earned(1L, 9L, 3L,
+                                new BigDecimal("4.00"), criado, criado, cedo.plusSeconds(1)),
+                        new BigDecimal("4.00"))));
+
+        var saldo = cashbackService.getCustomerBalance(1L);
+
+        assertThat(saldo.nextExpiryAt()).isEqualTo(cedo);
+        // Os dois que vencem em "cedo" caem no mesmo dia da loja, salvo se cedo for 23:59:59 de lá.
+        java.time.ZoneId loja = java.time.ZoneId.of("America/Sao_Paulo");
+        boolean mesmoDia = cedo.atZone(loja).toLocalDate().equals(cedo.plusSeconds(1).atZone(loja).toLocalDate());
+        assertThat(saldo.nextExpiryAmount()).isEqualByComparingTo(mesmoDia ? "7.00" : "3.00");
+    }
+
+    @Test
+    void getCustomerBalance_semGanhoVivo_proximoVencimentoNulo() {
+        when(customerRepository.findById(1L)).thenReturn(java.util.Optional.of(
+                com.cernecommerce.core.domain.model.crm.Customer.create("Ana", "11999990000", null, null, null)));
+        when(cashbackEntryRepository.findRedeemableEarned(eq(1L), any())).thenReturn(List.of());
+
+        var saldo = cashbackService.getCustomerBalance(1L);
+
+        assertThat(saldo.nextExpiryAt()).isNull();
+        assertThat(saldo.nextExpiryAmount()).isNull();
+    }
 }

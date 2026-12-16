@@ -1116,8 +1116,20 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(CustomerNotFoundException.class)
-    public ResponseEntity<ApiError> handleCustomerNotFound(CustomerNotFoundException ex, HttpServletRequest req) {
-        return error(HttpStatus.NOT_FOUND, ex.getMessage(), "CUSTOMER_NOT_FOUND", req);
+    public ResponseEntity<CustomerNotFoundError> handleCustomerNotFound(CustomerNotFoundException ex,
+            HttpServletRequest req) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new CustomerNotFoundError(ex.getMessage(),
+                "CUSTOMER_NOT_FOUND", Instant.now(), req.getRequestURI(), MDC.get("traceId"), ex.mergedInto()));
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.MesclaClientesException.class)
+    public ResponseEntity<ApiError> handleMesclaClientes(
+            com.cernecommerce.core.domain.exception.crm.MesclaClientesException ex, HttpServletRequest req) {
+        HttpStatus status = switch (ex.motivo()) {
+            case MERGE_INVALID_FIELD -> HttpStatus.BAD_REQUEST;
+            case MERGE_SAME_CUSTOMER, MERGE_CPF_CONFLICT, MERGE_APP_ACCOUNT, MERGE_OPEN_COMANDA -> HttpStatus.CONFLICT;
+        };
+        return error(status, ex.getMessage(), ex.motivo().name(), req);
     }
 
     /** V206 — exclusão do perfil bloqueada por comanda, mesa ou sessão aberta. */
@@ -2005,11 +2017,48 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_FILTER", req);
     }
 
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.SegmentoSalvoException.class)
+    public ResponseEntity<ApiError> handleSegmentoSalvo(
+            com.cernecommerce.core.domain.exception.crm.SegmentoSalvoException ex, HttpServletRequest req) {
+        HttpStatus status = switch (ex.motivo()) {
+            case SEGMENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case SEGMENT_NAME_TAKEN, SEGMENT_IN_USE -> HttpStatus.CONFLICT;
+        };
+        return error(status, ex.getMessage(), ex.motivo().name(), req);
+    }
+
     /** Lista do catálogo no servidor: filtro que não dá para entender (PROMPT_BACKEND_CATALOGO_LISTA §1.3). */
     @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException.class)
     public ResponseEntity<ApiError> handleInvalidCatalogFilter(
             com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException ex, HttpServletRequest req) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_FILTER", req);
+    }
+
+    /** Apelido de produto fora das regras (PROMPT_BACKEND_BUSCA_PRODUTOS §4); a mensagem diz qual. */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.AliasInvalidoException.class)
+    public ResponseEntity<ApiError> handleAliasInvalido(
+            com.cernecommerce.core.domain.exception.estoque.AliasInvalidoException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "ALIAS_INVALIDO", req);
+    }
+
+    /** Sinônimos de busca (PROMPT_BACKEND_BUSCA_PRODUTOS §5). */
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.SinonimoInvalidoException.class)
+    public ResponseEntity<ApiError> handleSinonimoInvalido(
+            com.cernecommerce.core.domain.exception.estoque.SinonimoInvalidoException ex, HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "SINONIMO_INVALIDO", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.SinonimoDuplicadoException.class)
+    public ResponseEntity<ApiError> handleSinonimoDuplicado(
+            com.cernecommerce.core.domain.exception.estoque.SinonimoDuplicadoException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "SINONIMO_DUPLICADO", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.estoque.SinonimoNaoEncontradoException.class)
+    public ResponseEntity<ApiError> handleSinonimoNaoEncontrado(
+            com.cernecommerce.core.domain.exception.estoque.SinonimoNaoEncontradoException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage(), "SINONIMO_NAO_ENCONTRADO", req);
     }
 
     @ExceptionHandler(com.cernecommerce.core.domain.exception.ecommerce.CentralPedidosQueryException.class)

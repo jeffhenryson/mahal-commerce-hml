@@ -1,5 +1,7 @@
 package com.cernecommerce.adapter.in.controller;
 
+import com.cernecommerce.adapter.out.security.ratelimit.InMemoryLoginRateLimiterAdapter;
+import com.cernecommerce.core.ports.out.ratelimit.LoginRateLimiterPort;
 import com.cernecommerce.core.domain.model.auth.SessionInfo;
 import com.cernecommerce.core.ports.in.UserSecurityUseCase;
 import com.cernecommerce.core.ports.in.UserUseCase;
@@ -43,6 +45,8 @@ class PendingLoginFlowIT {
     private UserUseCase userUseCase;
     @Autowired
     private UserSecurityUseCase userSecurity;
+    @Autowired
+    private LoginRateLimiterPort rateLimiter;
 
     private MockMvc mockMvc;
     private final ObjectMapper om = new ObjectMapper();
@@ -50,6 +54,8 @@ class PendingLoginFlowIT {
     @BeforeEach
     void setup() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        // Login, refresh e 2FA contam no mesmo limite por IP: os testes da classe passam de 10 no mesmo minuto.
+        if (rateLimiter instanceof InMemoryLoginRateLimiterAdapter rl) rl.reset();
     }
 
     @Test

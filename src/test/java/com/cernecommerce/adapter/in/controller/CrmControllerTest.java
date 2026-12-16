@@ -734,7 +734,7 @@ public class CrmControllerTest {
         var earned = com.cernecommerce.core.domain.model.cashback.CashbackEntry.of(5L, 1L, 77L, null,
                 com.cernecommerce.core.domain.model.cashback.CashbackEntryType.EARNED, new BigDecimal("8.00"),
                 Instant.now(), null, null, Instant.now());
-        when(cashbackUseCase.revokeEntry(1L, 5L)).thenReturn(
+        when(cashbackUseCase.revokeEntry(eq(1L), eq(5L), isNull())).thenReturn(
                 com.cernecommerce.core.domain.model.cashback.CashbackEntry.reversed(earned, Instant.now()));
 
         mockMvc.perform(post("/crm/customers/1/cashback/5/revoke").principal(AUTH))
@@ -745,7 +745,7 @@ public class CrmControllerTest {
 
     @Test
     void revokeCashback_naoRevogavel_returns_409() throws Exception {
-        when(cashbackUseCase.revokeEntry(1L, 5L)).thenThrow(
+        when(cashbackUseCase.revokeEntry(eq(1L), eq(5L), isNull())).thenThrow(
                 new com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException(5L, "já foi anulado"));
 
         mockMvc.perform(post("/crm/customers/1/cashback/5/revoke").principal(AUTH))
@@ -1268,5 +1268,191 @@ public class CrmControllerTest {
                 .andExpect(jsonPath("$[0].provedor").value("MAILPIT"))
                 .andExpect(jsonPath("$[1].canal").value("WHATSAPP"))
                 .andExpect(jsonPath("$[1].conectado").value(false));
+    }
+    // ── Fatia B — resumo e linha do tempo da ficha ─────────────────────────────
+
+    private static com.cernecommerce.core.domain.model.crm.ResumoCliente resumo() {
+        java.math.BigDecimal dez = new java.math.BigDecimal("10.00");
+        return new com.cernecommerce.core.domain.model.crm.ResumoCliente(dez, 1, dez, null, null,
+                new com.cernecommerce.core.domain.model.crm.ResumoCliente.Fiado(dez, dez, null),
+                new com.cernecommerce.core.domain.model.crm.ResumoCliente.Cashback(dez, dez, null, null),
+                List.of(), List.of(), List.of(), List.of(), List.of(), null, null,
+                new com.cernecommerce.core.domain.model.crm.ResumoCliente.Contadores(1, 2L, 3));
+    }
+
+    @Test
+    void resumo_comPermissoes_trazFiadoECashback() throws Exception {
+        when(crmUseCase.getCustomerResumo(1L)).thenReturn(resumo());
+
+        mockMvc.perform(get("/crm/customers/1/resumo").principal(com("RECEIVABLE_READ", "CASHBACK_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ltv").value(10.00))
+                .andExpect(jsonPath("$.fiado.aberto").value(10.00))
+                .andExpect(jsonPath("$.cashback.disponivel").value(10.00))
+                .andExpect(jsonPath("$.contadores.marcadosAbertos").value(2));
+    }
+
+    @Test
+    void resumo_semPermissoes_fiadoECashbackNulos_com200() throws Exception {
+        when(crmUseCase.getCustomerResumo(1L)).thenReturn(resumo());
+
+        mockMvc.perform(get("/crm/customers/1/resumo").principal(com("CRM_CUSTOMER_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ltv").value(10.00))
+                .andExpect(jsonPath("$.fiado").doesNotExist())
+                .andExpect(jsonPath("$.cashback").doesNotExist())
+                .andExpect(jsonPath("$.contadores.marcadosAbertos").doesNotExist())
+                .andExpect(jsonPath("$.contadores.notas").value(3));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void timeline_tiposSemPermissaoSomem_eDescricaoSoParaQuemGerencia() throws Exception {
+        when(crmUseCase.getCustomerTimeline(eq(1L), any(), any(), anyInt(), anyBoolean())).thenReturn(
+                new com.cernecommerce.core.domain.model.crm.EventoTimeline.Pagina(List.of(), null));
+
+        mockMvc.perform(get("/crm/customers/1/timeline").principal(com("CRM_CUSTOMER_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.itens").isEmpty());
+        org.mockito.ArgumentCaptor<java.util.Set<com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo>> tipos =
+                org.mockito.ArgumentCaptor.forClass(java.util.Set.class);
+        verify(crmUseCase).getCustomerTimeline(eq(1L), tipos.capture(), isNull(), eq(20), eq(false));
+        org.assertj.core.api.Assertions.assertThat(tipos.getValue()).containsExactlyInAnyOrder(
+                com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo.PEDIDO,
+                com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo.NOTA,
+                com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo.MENSAGEM);
+
+        mockMvc.perform(get("/crm/customers/1/timeline").param("tipo", "ATENCAO", "cashback").param("size", "500")
+                        .principal(com("CRM_CUSTOMER_ATENCAO_MANAGE", "CASHBACK_READ")))
+                .andExpect(status().isOk());
+        verify(crmUseCase).getCustomerTimeline(eq(1L), tipos.capture(), isNull(), eq(50), eq(true));
+        org.assertj.core.api.Assertions.assertThat(tipos.getValue()).containsExactlyInAnyOrder(
+                com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo.ATENCAO,
+                com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo.CASHBACK);
+    }
+
+    @Test
+    void timeline_tipoInvalido_400InvalidFilter() throws Exception {
+        mockMvc.perform(get("/crm/customers/1/timeline").param("tipo", "XPTO").principal(com("CRM_CUSTOMER_READ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"));
+        verify(crmUseCase, never()).getCustomerTimeline(any(), any(), any(), anyInt(), anyBoolean());
+    }
+
+    // ── Fatia C — cashback por pedido ──────────────────────────────────────────
+
+    private static com.cernecommerce.core.domain.model.crm.CashbackPorPedido linhaGanho() {
+        java.math.BigDecimal meio = new java.math.BigDecimal("0.75");
+        return new com.cernecommerce.core.domain.model.crm.CashbackPorPedido("3943:EARNED", "EARNED", 3943L,
+                "000003943", Instant.parse("2026-12-01T20:00:00Z"), new java.math.BigDecimal("1.50"), null, null,
+                null, true, List.of(
+                        new com.cernecommerce.core.domain.model.crm.CashbackPorPedido.ItemCashback(1L, 9L, "SESS-1",
+                                "Sessão Tradicional", java.math.BigDecimal.ONE, meio, false),
+                        new com.cernecommerce.core.domain.model.crm.CashbackPorPedido.ItemCashback(2L, 10L, "SESS-1",
+                                "Sessão Tradicional", java.math.BigDecimal.ONE, meio, false)));
+    }
+
+    @Test
+    void cashbackPorPedido_comPermissao_devolveAPagina() throws Exception {
+        when(crmUseCase.getCashbackPorPedido(eq(1L), eq(java.util.Set.of("EARNED")), eq(0), eq(20)))
+                .thenReturn(new com.cernecommerce.core.domain.model.PageResult<>(List.of(linhaGanho()), 0, 20, 1, 1));
+
+        mockMvc.perform(get("/crm/customers/1/cashback/por-pedido").param("tipo", "earned")
+                        .principal(com("CRM_CUSTOMER_READ", "CASHBACK_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].chave").value("3943:EARNED"))
+                .andExpect(jsonPath("$.content[0].total").value(1.50))
+                .andExpect(jsonPath("$.content[0].itens.length()").value(2));
+    }
+
+    @Test
+    void cashbackPorPedido_semCashbackRead_paginaVaziaCom200() throws Exception {
+        mockMvc.perform(get("/crm/customers/1/cashback/por-pedido").principal(com("CRM_CUSTOMER_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+
+        verify(crmUseCase).findCustomerById(1L);
+        verify(crmUseCase, never()).getCashbackPorPedido(any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void cashbackPorPedido_tipoInvalido_400() throws Exception {
+        mockMvc.perform(get("/crm/customers/1/cashback/por-pedido").param("tipo", "GANHO")
+                        .principal(com("CRM_CUSTOMER_READ", "CASHBACK_READ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"));
+    }
+
+    @Test
+    void revokeCashbackDoPedido_devolveTotalESaldo_eAudita() throws Exception {
+        when(cashbackUseCase.revokeOrder(1L, 3943L, "Venda cancelada")).thenReturn(
+                new CashbackUseCase.RevogacaoPedido(new java.math.BigDecimal("1.50"), new java.math.BigDecimal("4.00")));
+
+        mockMvc.perform(post("/crm/customers/1/cashback/por-pedido/3943/revoke").principal(AUTH)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"  Venda cancelada \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1.50))
+                .andExpect(jsonPath("$.saldo").value(4.00));
+
+        verify(publisher).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void revokeCashbackDoPedido_motivoCurto_400() throws Exception {
+        mockMvc.perform(post("/crm/customers/1/cashback/por-pedido/3943/revoke").principal(AUTH)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"ok\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(cashbackUseCase, never()).revokeOrder(any(), any(), any());
+    }
+
+    @Test
+    void revokeCashbackDoPedido_semGanhoVivo_409() throws Exception {
+        when(cashbackUseCase.revokeOrder(1L, 3943L, "Venda cancelada")).thenThrow(
+                com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException.doPedido(3943L));
+
+        mockMvc.perform(post("/crm/customers/1/cashback/por-pedido/3943/revoke").principal(AUTH)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Venda cancelada\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("CASHBACK_ENTRY_NOT_REVOCABLE"));
+    }
+
+    @Test
+    void revokeCashback_comMotivo_passaOMotivo() throws Exception {
+        var earned = com.cernecommerce.core.domain.model.cashback.CashbackEntry.of(5L, 1L, 77L, null,
+                com.cernecommerce.core.domain.model.cashback.CashbackEntryType.EARNED, new BigDecimal("8.00"),
+                Instant.now(), null, null, Instant.now());
+        when(cashbackUseCase.revokeEntry(1L, 5L, "Lançado errado")).thenReturn(
+                com.cernecommerce.core.domain.model.cashback.CashbackEntry.reversed(earned, Instant.now())
+                        .withRevokeReason("Lançado errado"));
+
+        mockMvc.perform(post("/crm/customers/1/cashback/5/revoke").principal(AUTH)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Lançado errado\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revokeReason").value("Lançado errado"));
+    }
+
+    @Test
+    void cashbackPorMes_mesesForaDaFaixa_400() throws Exception {
+        mockMvc.perform(get("/crm/customers/1/cashback/por-mes").param("meses", "37")
+                        .principal(com("CRM_CUSTOMER_READ", "CASHBACK_READ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"));
+    }
+
+    @Test
+    void cashbackPorMes_comPermissao_devolveOsMeses() throws Exception {
+        when(crmUseCase.getCashbackPorMes(1L, 12)).thenReturn(List.of(
+                new com.cernecommerce.core.domain.model.crm.CashbackPorMes("2026-12", new java.math.BigDecimal("1.50"),
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO)));
+
+        mockMvc.perform(get("/crm/customers/1/cashback/por-mes").principal(com("CRM_CUSTOMER_READ", "CASHBACK_READ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].mes").value("2026-12"))
+                .andExpect(jsonPath("$[0].ganho").value(1.50));
     }
 }

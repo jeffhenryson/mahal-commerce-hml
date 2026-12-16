@@ -104,6 +104,29 @@ class ConsumoCaixasTest {
         assertThat(r.alteradas().get(0).status()).isEqualTo(StockBoxStatus.VAZIA);
     }
 
+    // V238: de que caixa saiu cada unidade. A soma é sempre a quantidade da saída.
+    @Test
+    void saidas_avulsasDepoisAsCaixasNaOrdem() {
+        List<StockBox> ativas = List.of(aberta(5, 6, 5, D3), aberta(4, 6, 3, D2), fechada(6, 10, D1));
+        assertThat(ConsumoCaixas.consumir(n("20"), n("12"), ativas, VENDA).saidas()).containsExactly(
+                new ConsumoCaixas.Saida(null, n("2")), new ConsumoCaixas.Saida(4L, n("3")),
+                new ConsumoCaixas.Saida(5L, n("5")), new ConsumoCaixas.Saida(6L, n("2")));
+    }
+
+    @Test
+    void saidas_soAvulsas_semCaixas_fracaoEDrift() {
+        assertThat(ConsumoCaixas.consumir(n("15"), n("3"), List.of(fechada(1, 12, D1)), VENDA).saidas())
+                .containsExactly(new ConsumoCaixas.Saida(null, n("3")));
+        assertThat(ConsumoCaixas.consumir(n("4"), n("1"), List.of(), VENDA).saidas())
+                .containsExactly(new ConsumoCaixas.Saida(null, n("1")));
+        // A caixa perde 1 inteira, mas a saída foi de 0,5.
+        assertThat(ConsumoCaixas.consumir(n("12"), n("0.5"), List.of(fechada(1, 12, D1)), VENDA).saidas())
+                .containsExactly(new ConsumoCaixas.Saida(1L, n("0.5")));
+        // Saldo e caixas descasados: sobra 1 que nenhuma caixa cobre, contada como avulsa.
+        assertThat(ConsumoCaixas.consumir(n("2"), n("3"), List.of(fechada(1, 2, D1)), VENDA).saidas())
+                .containsExactly(new ConsumoCaixas.Saida(null, n("1")), new ConsumoCaixas.Saida(1L, n("2")));
+    }
+
     @Test
     void ignoraCaixaQueNaoEstaAtiva() {
         StockBox vazia = fechada(1, 3, D1).desligarControle(D2);

@@ -20,6 +20,8 @@ public class CampaignAutomationResponseDTO {
     private CampaignTrigger gatilho;
     private AutomationEvent evento;
     private CustomerStage segmentoAlvo;
+    @Schema(description = "Segmento salvo como público, no lugar de segmentoAlvo.", nullable = true)
+    private Long segmentoSalvoId;
     private CampaignChannel canal;
     private String template;
     private boolean ativa;

@@ -125,6 +125,24 @@ public class OrdersControllerTest {
                 && "000000123".equals(f.orderNumber())), eq(0), eq(20));
     }
 
+    /** CRM fichas, fatia B — `produto` vai aparado para o filtro; fora de 2 a 80 caracteres, 400. */
+    @Test
+    void listOrders_byProduto_passaOTermo_eTamanhoInvalidoDa400() throws Exception {
+        PageResult<Order> orderPage = new PageResult<>(List.of(), 0, 20, 0L, 0);
+        when(orderUseCase.listOrders(any(OrderFilter.class), eq(0), eq(20))).thenReturn(orderPage);
+        when(orderConverter.toAdminResponse(orderPage)).thenReturn(new PageResult<>(List.of(), 0, 20, 0L, 0));
+
+        mockMvc.perform(get("/orders").param("produto", "  menta ").principal(AUTH))
+                .andExpect(status().isOk());
+        verify(orderUseCase).listOrders(argThat((OrderFilter f) -> "menta".equals(f.produto())), eq(0), eq(20));
+
+        mockMvc.perform(get("/orders").param("produto", "m").principal(AUTH))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"));
+        mockMvc.perform(get("/orders").param("produto", "x".repeat(81)).principal(AUTH))
+                .andExpect(status().isBadRequest());
+    }
+
     /** PED-F003 — operador de cada linha pelo caixa, numa consulta só; sem caixa fica nulo. */
     @Test
     void listOrders_fillsOperatorNameFromTheSession_inOneCall() throws Exception {

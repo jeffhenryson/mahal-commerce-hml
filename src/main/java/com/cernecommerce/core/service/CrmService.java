@@ -3,6 +3,11 @@ package com.cernecommerce.core.service;
 import com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository;
 import com.cernecommerce.core.ports.out.SystemConfigPort;
 import com.cernecommerce.core.ports.out.crm.ClienteListaQuery;
+import com.cernecommerce.core.ports.out.crm.FichaClienteQuery;
+import com.cernecommerce.core.domain.model.crm.EventoTimeline;
+import com.cernecommerce.core.domain.model.crm.PadraoDeCompra;
+import com.cernecommerce.core.domain.model.crm.ResumoCliente;
+import com.cernecommerce.core.domain.model.crm.TimelineCursor;
 import com.cernecommerce.core.domain.model.crm.ClienteFiltros;
 import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
 import com.cernecommerce.core.domain.model.crm.CriteriosCliente;
@@ -116,12 +121,26 @@ public class CrmService implements CrmUseCase {
     private static final int MAX_IDS_NA_CONSULTA = 1000;
 
     private ClienteListaQuery clienteLista;
-    private SystemConfigPort systemConfig;
+    private SegmentoSalvoService.BuscaClientes buscaClientes;
 
     /** A base de clientes filtrada no banco; {@code systemConfig} dá o limite padrão do "Marcar". */
     public void setClienteLista(ClienteListaQuery clienteLista, SystemConfigPort systemConfig) {
         this.clienteLista = clienteLista;
-        this.systemConfig = systemConfig;
+        this.buscaClientes = new SegmentoSalvoService.BuscaClientes(clienteLista, systemConfig);
+    }
+
+    private com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos;
+
+    /** Fatia E: o público salvo das automações. */
+    public void setSegmentosSalvos(com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos) {
+        this.segmentosSalvos = segmentosSalvos;
+    }
+
+    private FichaClienteQuery fichaCliente;
+
+    /** Resumo e linha do tempo da ficha (fatia B). */
+    public void setFichaCliente(FichaClienteQuery fichaCliente) {
+        this.fichaCliente = fichaCliente;
     }
 
     /** Ligado pelo {@code CoreBeanConfig}. Setter para não multiplicar construtores. */
@@ -393,13 +412,13 @@ public class CrmService implements CrmUseCase {
     public PageResult<CustomerSummary> listCustomerSummaries(CustomerFilter filter, int page, int size) {
         if (filter.criterios().possiveisDuplicados()) {
             Map<Long, Duplicado> duplicados = DetectorDuplicados.detectar(clienteLista.identidades());
-            List<ClienteMetricas> todos = duplicadosEmOrdem(filter, duplicados);
+            List<ClienteMetricas> todos = buscaClientes.duplicadosEmOrdem(filter, duplicados);
             int de = (int) Math.min((long) page * size, todos.size());
             int ate = Math.min(de + size, todos.size());
             return new PageResult<>(montar(todos.subList(de, ate), duplicados), page, size, todos.size(),
                     (todos.size() + size - 1) / size);
         }
-        PageResult<ClienteMetricas> result = clienteLista.listar(consulta(filter), page, size);
+        PageResult<ClienteMetricas> result = clienteLista.listar(buscaClientes.consulta(filter), page, size);
         return new PageResult<>(montar(result.content(), Map.of()), result.page(), result.size(),
                 result.totalElements(), result.totalPages());
     }
@@ -407,9 +426,7 @@ public class CrmService implements CrmUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<Customer> listCustomersForExport(CustomerFilter filter) {
-        List<Long> ids = (filter.criterios().possiveisDuplicados()
-                ? duplicadosEmOrdem(filter, DetectorDuplicados.detectar(clienteLista.identidades()))
-                : clienteLista.listarTodos(consulta(filter))).stream().map(ClienteMetricas::customerId).toList();
+        List<Long> ids = buscaClientes.ids(filter);
         Map<Long, Customer> clientes = new HashMap<>();
         for (int i = 0; i < ids.size(); i += MAX_IDS_NA_CONSULTA) {
             clientes.putAll(findCustomersByIds(ids.subList(i, Math.min(i + MAX_IDS_NA_CONSULTA, ids.size()))));
@@ -425,11 +442,74 @@ public class CrmService implements CrmUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public ResumoCliente getCustomerResumo(Long id) {
+        // Os números da lista vêm da mesma consulta: lista e ficha batem por construção.
+        ClienteMetricas m = getCustomerSummary(id).metricas();
+        Instant agora = Instant.now();
+        LocalDate hoje = LocalDate.ofInstant(agora, PadraoDeCompra.ZONA_LOJA);
+        List<PadraoDeCompra.Pedido> pedidos = fichaCliente.pedidos(id);
+        List<PadraoDeCompra.Item> itens = fichaCliente.itens(id);
+        FichaClienteQuery.Extras extras = fichaCliente.extras(id, agora);
+        return new ResumoCliente(m.ltv(), m.pedidos(), m.ticketMedio(), m.ultimaCompraEm(), m.frequenciaDias(),
+                new ResumoCliente.Fiado(m.fiadoAberto(), m.fiadoVencido(), extras.vencidoDesde()),
+                new ResumoCliente.Cashback(m.cashback(), extras.cashbackPendente(), m.cashbackExpiraValor(),
+                        m.cashbackExpiraEm()),
+                PadraoDeCompra.comprasPorMes(pedidos, hoje), PadraoDeCompra.topProdutos(itens),
+                PadraoDeCompra.topCategorias(itens), PadraoDeCompra.topMarcas(itens), PadraoDeCompra.canais(pedidos),
+                PadraoDeCompra.diaSemana(pedidos), PadraoDeCompra.faixaHoraria(pedidos),
+                new ResumoCliente.Contadores(m.pedidos(), extras.marcadosAbertos(), extras.notas()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public EventoTimeline.Pagina getCustomerTimeline(Long id, Set<EventoTimeline.Tipo> tipos, String cursor,
+            int size, boolean verDescricaoAtencao) {
+        requireCustomer(id);
+        TimelineCursor depois = TimelineCursor.decodificar(cursor);
+        if (tipos == null || tipos.isEmpty()) {
+            return new EventoTimeline.Pagina(List.of(), null);
+        }
+        // Um a mais, para saber se há próxima página sem contar tudo.
+        List<EventoTimeline.Linha> linhas = fichaCliente.timeline(id, tipos, depois, size + 1);
+        boolean temMais = linhas.size() > size;
+        List<EventoTimeline.Linha> pagina = temMais ? linhas.subList(0, size) : linhas;
+        return new EventoTimeline.Pagina(pagina.stream().map(l -> EventoTimeline.de(l, verDescricaoAtencao)).toList(),
+                temMais ? TimelineCursor.de(pagina.get(pagina.size() - 1)).codificar() : null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<com.cernecommerce.core.domain.model.crm.CashbackPorPedido> getCashbackPorPedido(Long id,
+            java.util.Set<String> tipos, int page, int size) {
+        requireCustomer(id);
+        List<com.cernecommerce.core.domain.model.crm.CashbackPorPedido> linhas =
+                com.cernecommerce.core.domain.model.crm.CashbackPorPedido.agrupar(fichaCliente.cashback(id, null))
+                        .stream().filter(l -> tipos == null || tipos.isEmpty() || tipos.contains(l.tipo()))
+                        .toList();
+        int de = (int) Math.min((long) page * size, linhas.size());
+        int ate = Math.min(de + size, linhas.size());
+        return new PageResult<>(linhas.subList(de, ate), page, size, linhas.size(),
+                (linhas.size() + size - 1) / size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<com.cernecommerce.core.domain.model.crm.CashbackPorMes> getCashbackPorMes(Long id, int meses) {
+        requireCustomer(id);
+        LocalDate hoje = LocalDate.now(PadraoDeCompra.ZONA_LOJA);
+        Instant desde = com.cernecommerce.core.domain.model.crm.CashbackPorMes.inicio(hoje, meses)
+                .atStartOfDay(PadraoDeCompra.ZONA_LOJA).toInstant();
+        return com.cernecommerce.core.domain.model.crm.CashbackPorMes.agrupar(fichaCliente.cashback(id, desde), hoje,
+                meses);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public CustomerSummary getCustomerSummary(Long id) {
         requireCustomer(id);
         CustomerFilter soEste = CustomerFilter.searchOnly(null)
                 .comCriterios(CriteriosCliente.NENHUM.comIds(List.of(id)));
-        return montar(clienteLista.listar(consulta(soEste), 0, 1).content(), Map.of()).stream().findFirst()
+        return montar(clienteLista.listar(buscaClientes.consulta(soEste), 0, 1).content(), Map.of()).stream().findFirst()
                 .orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
@@ -474,13 +554,6 @@ public class CrmService implements CrmUseCase {
         return insights == null ? 0 : insights.recalculateSegments(null, Instant.now());
     }
 
-    private ClienteListaQuery.Consulta consulta(CustomerFilter filter) {
-        BigDecimal geral = systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_KEY, BigDecimal.ZERO);
-        return new ClienteListaQuery.Consulta(filter, Instant.now(),
-                systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_BALCAO_KEY, geral),
-                systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_MESA_KEY, geral));
-    }
-
     /** Nome, contato e tags da página em lote, na ordem dos números. */
     private List<CustomerSummary> montar(List<ClienteMetricas> metricas, Map<Long, Duplicado> duplicados) {
         if (metricas.isEmpty()) {
@@ -493,27 +566,6 @@ public class CrmService implements CrmUseCase {
                 .map(m -> CustomerSummary.of(clientes.get(m.customerId()),
                         tags.getOrDefault(m.customerId(), List.of()), m, duplicados.get(m.customerId())))
                 .toList();
-    }
-
-    /**
-     * Os possíveis duplicados são achados na base inteira e os outros filtros vêm depois; o grupo que ficar com
-     * um só cliente sai. Os do mesmo grupo vêm juntos, e os grupos seguem a ordem pedida pelo primeiro deles.
-     */
-    private List<ClienteMetricas> duplicadosEmOrdem(CustomerFilter filter, Map<Long, Duplicado> duplicados) {
-        List<Long> pedidos = filter.criterios().ids();
-        Collection<Long> candidatos = pedidos == null ? duplicados.keySet()
-                : pedidos.stream().filter(duplicados::containsKey).toList();
-        // Na base muito repetida o IN ficaria grande demais: lê tudo e separa aqui.
-        CustomerFilter comIds = candidatos.size() > MAX_IDS_NA_CONSULTA ? filter
-                : filter.comCriterios(filter.criterios().comIds(List.copyOf(candidatos)));
-        Map<Long, List<ClienteMetricas>> grupos = new LinkedHashMap<>();
-        for (ClienteMetricas m : clienteLista.listarTodos(consulta(comIds))) {
-            Duplicado d = duplicados.get(m.customerId());
-            if (d != null) {
-                grupos.computeIfAbsent(d.grupo(), k -> new ArrayList<>()).add(m);
-            }
-        }
-        return grupos.values().stream().filter(g -> g.size() > 1).flatMap(List::stream).toList();
     }
 
     @Override
@@ -780,7 +832,7 @@ public class CrmService implements CrmUseCase {
      * integrações: ausente mantém o de {@code current}, {@code {}} remove. Fora do destino WEBHOOK
      * não há autenticação própria — o segredo é descartado.
      */
-    private static CampaignAutomation buildAutomation(Long id, boolean ativa, Instant criadoEm,
+    private CampaignAutomation buildAutomation(Long id, boolean ativa, Instant criadoEm,
             AutomationDelivery current, AutomationCommand command) {
         AutomationDestination destino = command.destino() == null ? AutomationDestination.WEBHOOK : command.destino();
         AutomationAuthType authTipo = destino == AutomationDestination.WEBHOOK && command.authTipo() != null
@@ -794,9 +846,12 @@ public class CrmService implements CrmUseCase {
                     .withSecret(command.webhookHeaders());
             automation = new CampaignAutomation(id, command.nome(), command.gatilho(), command.evento(),
                     command.segmentoAlvo(), command.canal(), command.template(), ativa, criadoEm, entrega,
-                    command.metadados());
+                    command.metadados(), command.segmentoSalvoId());
         } catch (IllegalArgumentException ex) {
             throw new InvalidAutomationException(ex.getMessage());
+        }
+        if (automation.segmentoSalvoId() != null && !segmentosSalvos.existe(automation.segmentoSalvoId())) {
+            throw new InvalidAutomationException("segmento salvo " + automation.segmentoSalvoId() + " não existe");
         }
         AutomationDelivery entrega = automation.entrega();
         String missing = entrega.missingRequirement();
@@ -847,7 +902,8 @@ public class CrmService implements CrmUseCase {
     private Customer requireCustomer(Long customerId) {
         return customerRepository.findById(customerId)
                 .filter(c -> !c.isAnonymized())
-                .orElseThrow(() -> new CustomerNotFoundException(customerId));
+                .orElseThrow(() -> new CustomerNotFoundException(customerId,
+                        customerRepository.findMergedInto(customerId).orElse(null)));
     }
 
     /** PDV-F046 — a tag existe e, para quem só gerencia VIP, é a VIP. */

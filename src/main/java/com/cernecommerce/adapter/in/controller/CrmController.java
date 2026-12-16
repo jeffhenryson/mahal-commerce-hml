@@ -1,8 +1,14 @@
 package com.cernecommerce.adapter.in.controller;
 
 import com.cernecommerce.adapter.in.dtos.request.BulkTagRequest;
+import com.cernecommerce.adapter.in.dtos.request.RevogarCashbackItemRequest;
+import com.cernecommerce.adapter.in.dtos.request.RevogarCashbackPedidoRequest;
+import com.cernecommerce.core.domain.model.crm.CashbackPorMes;
+import com.cernecommerce.core.domain.model.crm.CashbackPorPedido;
 import com.cernecommerce.adapter.in.dtos.request.ClienteListaParams;
 import com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException;
+import com.cernecommerce.core.domain.model.crm.EventoTimeline;
+import com.cernecommerce.core.domain.model.crm.ResumoCliente;
 import com.cernecommerce.core.domain.model.crm.ClienteFiltros;
 import com.cernecommerce.core.domain.model.crm.TagEmLoteResultado;
 import com.cernecommerce.core.domain.model.crm.CustomerStage;
@@ -284,6 +290,89 @@ public class CrmController {
         return ResponseEntity.ok(dto);
     }
 
+    @Operation(summary = "Resumo da ficha do cliente (fatia B do CRM)",
+            description = "LTV, pedidos, ticket, última compra e frequência pela mesma regra da lista (batem com "
+                    + "GET /crm/customers). `comprasPorMes` sempre com 12 meses, do mais antigo ao atual, no fuso da "
+                    + "loja. Tops com até 5 itens, por total e, no empate, por quantidade; `tipo` PRODUTO ou SESSAO "
+                    + "(sessão e adicional, com o nome da faixa). `diaSemana` (1 = segunda) e `faixaHoraria` (janela "
+                    + "de 3 horas, `fim` exclusivo, pode atravessar a meia-noite) nulos com menos de 3 pedidos. "
+                    + "Sem RECEIVABLE_READ, `fiado` e `contadores.marcadosAbertos` nulos; sem CASHBACK_READ, "
+                    + "`cashback` nulo.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado ou excluído", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/customers/{id}/resumo")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
+    public ResponseEntity<ResumoCliente> getCustomerResumo(
+            @PathVariable Long id, Authentication authentication) {
+        ResumoCliente resumo = crmUseCase.getCustomerResumo(id);
+        if (!verFiado(authentication)) {
+            resumo = resumo.semFiado();
+        }
+        if (!verCashback(authentication)) {
+            resumo = resumo.semCashback();
+        }
+        return ResponseEntity.ok(resumo);
+    }
+
+    @Operation(summary = "Linha do tempo do cliente (fatia B do CRM)",
+            description = "Do mais recente ao mais antigo. `tipo` repetível: PEDIDO, FIADO_PAGAMENTO, CASHBACK, NOTA, "
+                    + "ATENCAO, MENSAGEM (sem `tipo`, todos). Cashback agrupado por pedido e tipo de lançamento. "
+                    + "Tipo sem permissão some sem erro: FIADO_PAGAMENTO pede RECEIVABLE_READ, CASHBACK pede "
+                    + "CASHBACK_READ e ATENCAO pede CRM_CUSTOMER_ATENCAO_READ ou _MANAGE; a descrição da atenção só "
+                    + "sai para _MANAGE. Paginação por `cursor` (o `proximoCursor` da página anterior; nulo na "
+                    + "última). `size` de 1 a 50. Cursor ou tipo inválido: 400 INVALID_FILTER.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "INVALID_FILTER — `tipo` ou `cursor` inválido",
+                    content = @Content),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado ou excluído", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/customers/{id}/timeline")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
+    public ResponseEntity<EventoTimeline.Pagina> getCustomerTimeline(
+            @PathVariable Long id, @RequestParam(required = false) List<String> tipo,
+            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") int size,
+            Authentication authentication) {
+        return ResponseEntity.ok(crmUseCase.getCustomerTimeline(id, tiposPermitidos(tipo, authentication), cursor,
+                Math.min(Math.max(size, 1), 50), ClienteAtencaoController.gerencia(authentication)));
+    }
+
+    /** Os tipos pedidos (todos, quando nenhum), menos os que o usuário não pode ver. */
+    private static java.util.Set<EventoTimeline.Tipo> tiposPermitidos(
+            List<String> pedidos, Authentication authentication) {
+        java.util.EnumSet<EventoTimeline.Tipo> tipos =
+                java.util.EnumSet.noneOf(EventoTimeline.Tipo.class);
+        List<String> valores = pedidos == null ? List.of() : pedidos.stream()
+                .flatMap(v -> java.util.Arrays.stream(v.split(","))).map(String::trim)
+                .filter(v -> !v.isEmpty()).toList();
+        if (valores.isEmpty()) {
+            tipos = java.util.EnumSet.allOf(EventoTimeline.Tipo.class);
+        }
+        for (String v : valores) {
+            try {
+                tipos.add(EventoTimeline.Tipo.valueOf(
+                        v.toUpperCase(java.util.Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new InvalidCustomerFilterException("tipo", "use PEDIDO, FIADO_PAGAMENTO, CASHBACK, NOTA, "
+                        + "ATENCAO ou MENSAGEM");
+            }
+        }
+        if (!verFiado(authentication)) {
+            tipos.remove(EventoTimeline.Tipo.FIADO_PAGAMENTO);
+        }
+        if (!verCashback(authentication)) {
+            tipos.remove(EventoTimeline.Tipo.CASHBACK);
+        }
+        if (!ClienteAtencaoController.podeVer(authentication)) {
+            tipos.remove(EventoTimeline.Tipo.ATENCAO);
+        }
+        return tipos;
+    }
+
     @Operation(summary = "Lista clientes paginados, com filtros e ordem",
             description = "Pendência 7/8. `search` livre (nome/email sem acento, telefone, CPF). Filtros repetíveis "
                     + "(`?estagio=NOVO_LEAD&estagio=QUALIFICADO`): OU dentro do mesmo campo, E entre campos. "
@@ -315,11 +404,15 @@ public class CrmController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String direction,
             @org.springdoc.core.annotations.ParameterObject ClienteListaParams criterios,
+            @io.swagger.v3.oas.annotations.Parameter(description = "Segmento salvo: os critérios dele somam por E aos "
+                    + "demais filtros. Não existe: 400 INVALID_FILTER")
+            @RequestParam(required = false) Long segmentoSalvoId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
         CustomerFilter filter = permitido(filter(search, estagio, segmento, origem, tagId, sort, direction)
                 .comAtencao(atencao).comCriterios(ClienteFiltroParser.parse(criterios)), authentication);
+        filter = doSegmento(filter, segmentoSalvoId, authentication);
         boolean verFiado = verFiado(authentication);
         boolean verCashback = verCashback(authentication);
         PageResult<CustomerSummary> result = crmUseCase.listCustomerSummaries(filter, Math.max(page, 0),
@@ -377,7 +470,7 @@ public class CrmController {
     }
 
     /** Filtro e ordem por dado que o usuário não pode ver são ignorados, não recusados (V231). */
-    private static CustomerFilter permitido(CustomerFilter filter, Authentication authentication) {
+    static CustomerFilter permitido(CustomerFilter filter, Authentication authentication) {
         CustomerFilter out = filter;
         if (!ClienteAtencaoController.podeVer(authentication)) {
             out = out.comAtencao(null).comCriterios(out.criterios().semDeOlho());
@@ -391,6 +484,29 @@ public class CrmController {
             out = CustomerFilter.SORT_CASHBACK.contains(out.sort()) ? out.comOrdemPadrao() : out;
         }
         return out;
+    }
+
+    private com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos;
+
+    /** Fatia E. Setter para não multiplicar construtores. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSegmentosSalvos(com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos) {
+        this.segmentosSalvos = segmentosSalvos;
+    }
+
+    /** Só os clientes do segmento, além do que o filtro já pede. */
+    private CustomerFilter doSegmento(CustomerFilter filter, Long segmentoSalvoId, Authentication authentication) {
+        if (segmentoSalvoId == null) {
+            return filter;
+        }
+        List<Long> doSegmento = segmentosSalvos.clientes(segmentoSalvoId, f -> permitido(f, authentication))
+                .orElseThrow(() -> new InvalidCustomerFilterException("segmentoSalvoId",
+                        "segmento " + segmentoSalvoId + " não existe"));
+        List<Long> pedidos = filter.criterios().ids();
+        if (pedidos != null) {
+            doSegmento = doSegmento.stream().filter(new java.util.HashSet<>(pedidos)::contains).toList();
+        }
+        return filter.comCriterios(filter.criterios().comIds(doSegmento));
     }
 
     private static boolean verFiado(Authentication authentication) {
@@ -433,12 +549,14 @@ public class CrmController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String direction,
             @org.springdoc.core.annotations.ParameterObject ClienteListaParams criterios,
+            @RequestParam(required = false) Long segmentoSalvoId,
             @RequestParam(required = false) List<String> ids,
             Authentication authentication) {
-        List<Customer> customers = crmUseCase.listCustomersForExport(permitido(
+        List<Customer> customers = crmUseCase.listCustomersForExport(doSegmento(permitido(
                 filter(search, estagio, segmento, origem, tagId, sort, direction).comAtencao(atencao)
                         .comCriterios(ClienteFiltroParser.parse(criterios)
-                                .comIds(ClienteFiltroParser.idsDoExport(ids))), authentication));
+                                .comIds(ClienteFiltroParser.idsDoExport(ids))), authentication), segmentoSalvoId,
+                authentication));
         String csv = csvConverter.toCsv(customers);
         byte[] body = withUtf8Bom(csv);
         publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_LIST_EXPORTED,
@@ -597,7 +715,8 @@ public class CrmController {
 
     @Operation(summary = "Revoga um ganho de cashback do cliente",
             description = "Grava um REVERSED apontando para o ganho (`reversesEntryId`), como no reembolso; nada é "
-                    + "apagado. Só um EARNED ainda não revertido/expirado. Auditado.")
+                    + "apagado. Só um EARNED ainda não revertido/expirado. Body opcional `{ motivo }` (3 a 200), "
+                    + "guardado em `revokeReason`. Auditado.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "O lançamento de estorno criado"),
             @ApiResponse(responseCode = "404", description = "Cliente ou lançamento não encontrado (CASHBACK_ENTRY_NOT_FOUND)", content = @Content),
@@ -607,12 +726,122 @@ public class CrmController {
     @PostMapping("/customers/{id}/cashback/{entryId}/revoke")
     @PreAuthorize("hasAuthority('CASHBACK_ADJUST')")
     public ResponseEntity<CashbackEntryResponseDTO> revokeCashback(@PathVariable Long id, @PathVariable Long entryId,
-            Authentication authentication) {
-        var reversal = cashbackUseCase.revokeEntry(id, entryId);
-        publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED, authentication.getName(),
-                Map.of("customerId", String.valueOf(id), "action", "CASHBACK_REVOKED",
-                        "entryId", String.valueOf(entryId), "amount", reversal.amount().negate().toPlainString())));
+            @Valid @RequestBody(required = false) RevogarCashbackItemRequest request, Authentication authentication) {
+        String motivo = request == null || request.motivo() == null || request.motivo().isBlank() ? null
+                : request.motivo().strip();
+        var reversal = cashbackUseCase.revokeEntry(id, entryId, motivo);
+        Map<String, Object> detalhes = new java.util.HashMap<>(Map.of("customerId", String.valueOf(id),
+                "action", "CASHBACK_REVOKED", "entryId", String.valueOf(entryId),
+                "amount", reversal.amount().negate().toPlainString()));
+        if (motivo != null) {
+            detalhes.put("motivo", motivo);
+        }
+        publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED, authentication.getName(), detalhes));
         return ResponseEntity.ok(cashbackConverter.toResponse(reversal));
+    }
+
+    @Operation(summary = "Extrato de cashback agrupado por pedido e tipo (fatia C do CRM)",
+            description = "Uma linha por pedido e tipo de lançamento (EARNED, REDEEMED, REVERSED, EXPIRED, "
+                    + "REDEMPTION_REVERSED); lançamento sem pedido fica em linha própria. Do mais recente ao mais "
+                    + "antigo. `total` com sinal; o do EARNED é o ganho original, mesmo já estornado (o estorno vem "
+                    + "na linha REVERSED, com o `motivo` da revogação). `revogavel` = ganho com item ainda não anulado. "
+                    + "`tipo` repetível ou com vírgula; inválido: 400 INVALID_FILTER. Sem CASHBACK_READ, página vazia.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "INVALID_FILTER — `tipo` inválido", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado ou excluído", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/customers/{id}/cashback/por-pedido")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
+    public ResponseEntity<PageResult<CashbackPorPedido>> getCashbackPorPedido(@PathVariable Long id,
+            @RequestParam(required = false) List<String> tipo, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size, Authentication authentication) {
+        java.util.Set<String> tipos = tiposDeCashback(tipo);
+        int pagina = Math.max(page, 0);
+        int tamanho = Math.min(Math.max(size, 1), 100);
+        if (!verCashback(authentication)) {
+            crmUseCase.findCustomerById(id);
+            return ResponseEntity.ok(new PageResult<>(List.of(), pagina, tamanho, 0, 0));
+        }
+        return ResponseEntity.ok(crmUseCase.getCashbackPorPedido(id, tipos, pagina, tamanho));
+    }
+
+    @Operation(summary = "Revoga todo o cashback ainda vivo de um pedido (fatia C do CRM)",
+            description = "Grava um REVERSED para cada ganho do pedido ainda não anulado, com o `motivo` (3 a 200), "
+                    + "tudo ou nada. Estorna o valor cheio, mesmo o já resgatado, como a revogação por item. Devolve "
+                    + "o total revogado e o saldo disponível depois. Auditado.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Total revogado e saldo"),
+            @ApiResponse(responseCode = "400", description = "Motivo ausente, curto ou longo", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado ou excluído", content = @Content),
+            @ApiResponse(responseCode = "409", description = "CASHBACK_ENTRY_NOT_REVOCABLE: o pedido não tem ganho vivo "
+                    + "desse cliente", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/customers/{id}/cashback/por-pedido/{orderId}/revoke")
+    @PreAuthorize("hasAuthority('CASHBACK_ADJUST')")
+    public ResponseEntity<CashbackUseCase.RevogacaoPedido> revokeCashbackDoPedido(@PathVariable Long id,
+            @PathVariable Long orderId, @Valid @RequestBody RevogarCashbackPedidoRequest request,
+            Authentication authentication) {
+        String motivo = request.motivo().strip();
+        CashbackUseCase.RevogacaoPedido resultado = cashbackUseCase.revokeOrder(id, orderId, motivo);
+        publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED, authentication.getName(),
+                Map.of("customerId", String.valueOf(id), "action", "CASHBACK_ORDER_REVOKED",
+                        "orderId", String.valueOf(orderId), "amount", resultado.total().toPlainString(),
+                        "motivo", motivo)));
+        return ResponseEntity.ok(resultado);
+    }
+
+    @Operation(summary = "Cashback por mês da loja (fatia C do CRM)",
+            description = "Sempre `meses` linhas (1 a 36, padrão 12), do mês mais antigo ao atual, no fuso da loja. "
+                    + "`ganho` = ganhos lançados no mês; `usado` = resgatado menos o resgate devolvido; `expirado` = "
+                    + "o que venceu. O estorno de ganho (REVERSED) não entra. Sem CASHBACK_READ, lista vazia.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "INVALID_FILTER — `meses` fora de 1 a 36",
+                    content = @Content),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado ou excluído", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @GetMapping("/customers/{id}/cashback/por-mes")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_READ')")
+    public ResponseEntity<List<CashbackPorMes>> getCashbackPorMes(@PathVariable Long id,
+            @RequestParam(defaultValue = "12") int meses, Authentication authentication) {
+        if (meses < 1 || meses > CashbackPorMes.MESES_MAX) {
+            throw new InvalidCustomerFilterException("meses", "use de 1 a " + CashbackPorMes.MESES_MAX);
+        }
+        if (!verCashback(authentication)) {
+            crmUseCase.findCustomerById(id);
+            return ResponseEntity.ok(List.of());
+        }
+        return ResponseEntity.ok(crmUseCase.getCashbackPorMes(id, meses));
+    }
+
+    private static final java.util.Set<String> TIPOS_CASHBACK = java.util.Arrays.stream(
+            com.cernecommerce.core.domain.model.cashback.CashbackEntryType.values()).map(Enum::name)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
+    /** Os tipos de lançamento pedidos; vazio = todos. */
+    private static java.util.Set<String> tiposDeCashback(List<String> pedidos) {
+        java.util.Set<String> tipos = new java.util.HashSet<>();
+        if (pedidos == null) {
+            return tipos;
+        }
+        for (String valor : pedidos) {
+            for (String v : valor.split(",")) {
+                String tipo = v.trim().toUpperCase(java.util.Locale.ROOT);
+                if (tipo.isEmpty()) {
+                    continue;
+                }
+                if (!TIPOS_CASHBACK.contains(tipo)) {
+                    throw new InvalidCustomerFilterException("tipo",
+                            "use EARNED, REDEEMED, REVERSED, EXPIRED ou REDEMPTION_REVERSED");
+                }
+                tipos.add(tipo);
+            }
+        }
+        return tipos;
     }
 
     @Operation(summary = "Desbloqueia o resgate antecipado do cashback do cliente",
@@ -820,7 +1049,7 @@ public class CrmController {
                 request.getCanal(), request.getTemplate(), request.getDestino(), request.getWebhookUrl(),
                 request.getWorkflowPath(), request.getWhatsappTemplate(), request.getWhatsappIdioma(),
                 request.getAuthTipo(), request.getAuthHeaderNome(), request.getWebhookHeaders(),
-                request.getMetadados()));
+                request.getMetadados(), request.getSegmentoSalvoId()));
         publisher.publishEvent(AuditEvent.of(EventType.CAMPAIGN_AUTOMATION_CREATED,
                 authentication.getName(), Map.of("automationId", String.valueOf(created.id()))));
         return ResponseEntity.created(URI.create("/crm/automacoes/" + created.id()))
@@ -843,7 +1072,7 @@ public class CrmController {
                 request.getCanal(), request.getTemplate(), request.getDestino(), request.getWebhookUrl(),
                 request.getWorkflowPath(), request.getWhatsappTemplate(), request.getWhatsappIdioma(),
                 request.getAuthTipo(), request.getAuthHeaderNome(), request.getWebhookHeaders(),
-                request.getMetadados()));
+                request.getMetadados(), request.getSegmentoSalvoId()));
         publisher.publishEvent(AuditEvent.of(EventType.CAMPAIGN_AUTOMATION_UPDATED,
                 authentication.getName(), Map.of("automationId", String.valueOf(id))));
         return ResponseEntity.ok(campaignConverter.toResponse(updated));

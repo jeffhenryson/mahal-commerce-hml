@@ -75,6 +75,10 @@ public interface CustomerJpaRepository extends JpaRepository<CustomerEntity, Lon
 
     long countByAnonymizedAtIsNull();
 
+    /** V241 — quem absorveu este cadastro; vazio se não foi mesclado. */
+    @Query("SELECT c.mergedIntoId FROM CustomerEntity c WHERE c.id = :id AND c.mergedIntoId IS NOT NULL")
+    Optional<Long> findMergedIntoId(@Param("id") Long id);
+
     /**
      * V206 — exclusão do perfil (LGPD): apaga tudo o que identifica a pessoa e devolve estágio e
      * segmento ao neutro. A linha fica: pedidos, comandas, cashback e auditoria apontam para ela.

@@ -41,6 +41,10 @@ public class CampaignAutomationEntity {
     @Column(name = "segmento_alvo", length = 20)
     private CustomerStage segmentoAlvo;
 
+    /** V240 — segmento salvo, no lugar de {@code segmentoAlvo}. */
+    @Column(name = "segmento_salvo_id")
+    private Long segmentoSalvoId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     private CampaignChannel canal;

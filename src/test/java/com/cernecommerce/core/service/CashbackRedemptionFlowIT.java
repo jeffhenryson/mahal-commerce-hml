@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.exception.cashback.CashbackRedemptionNotAll
 import com.cernecommerce.core.domain.model.cashback.CashbackBalance;
 import com.cernecommerce.core.domain.model.cashback.CashbackEntry;
 import com.cernecommerce.core.domain.model.cashback.CashbackEntryType;
+import com.cernecommerce.core.domain.model.cashback.CashbackScope;
 import com.cernecommerce.core.domain.model.cashback.CashbackSettings;
 import com.cernecommerce.core.domain.model.crm.Customer;
 import com.cernecommerce.core.domain.model.estoque.MovementType;
@@ -31,6 +32,7 @@ import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,6 +47,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Os parâmetros são ajustados no próprio teste (mínimo 0, teto 100%) para não precisar de
  * R$ 1.700 em compras até o saldo mínimo padrão de R$ 50. A gravação é desfeita pelo rollback; o
  * cache do {@code system_config} é limpo depois da transação, para não vazar para outro teste.</p>
+ *
+ * <p>O cenário é dono de tudo o que o ganho precisa: taxa própria por SKU (3%) e categoria única. A falha
+ * intermitente "disponível 0" não vinha daí, e sim do arredondamento de {@code available_at} (ver
+ * {@link #lancamentoDisponivelAgora_entraNoSaldoDoMesmoInstante}).</p>
  */
 @SpringBootTest
 @ActiveProfiles("dev")
@@ -56,6 +62,7 @@ class CashbackRedemptionFlowIT {
     @Autowired CrmUseCase crmUseCase;
     @Autowired CashbackUseCase cashbackUseCase;
     @Autowired OrderUseCase orderUseCase;
+    @Autowired com.cernecommerce.core.ports.out.cashback.CashbackEntryRepository cashbackEntryRepository;
     @Autowired ObjectProvider<CacheManager> cacheManager;
 
     @PersistenceContext EntityManager em;
@@ -90,7 +97,7 @@ class CashbackRedemptionFlowIT {
         return List.of(new PaymentCommand(PaymentMethod.DINHEIRO, new BigDecimal(amount), null));
     }
 
-    /** Loja, produto de R$ 100 (3% GLOBAL da V70), cliente com CPF, caixa aberto e R$ 15 de cashback já liberado. */
+    /** Loja, produto de R$ 100 (taxa própria de 3% por SKU), cliente com CPF, caixa aberto e R$ 15 de cashback já liberado. */
     private record Scenario(String operator, String sku, Customer customer, CashRegisterSession session) {
     }
 
@@ -101,8 +108,10 @@ class CashbackRedemptionFlowIT {
         String warehouse = "LOJA-" + s;
         String sku = "ESSENCIA-" + s;
         estoqueUseCase.createWarehouse(warehouse, "Loja " + s, WarehouseType.LOJA_FISICA);
-        estoqueUseCase.createProduct(sku, "Essência " + s, "Essências", List.of(),
+        estoqueUseCase.createProduct(sku, "Essência " + s, "Essências " + s, List.of(),
                 Pricing.of(new BigDecimal("50.00"), null, new BigDecimal("100.00")));
+        cashbackUseCase.createRate(CashbackScope.SKU, sku, new BigDecimal("3.00"),
+                Instant.now().minusSeconds(60), null);
         estoqueUseCase.adjustStock(sku, warehouse, MovementType.ENTRADA, new BigDecimal("20.000"), "carga", operator);
         Customer customer = crmUseCase.createCustomer("Cliente " + s, "1199" + s, null, uniqueCpf(), "balcao");
         flushAndClear();
@@ -111,9 +120,17 @@ class CashbackRedemptionFlowIT {
         // 5 x 100 = 500 → 3% = 15,00 em carência; liberado na hora (desbloqueio antecipado).
         pdvUseCase.registerSale(session.id(), customer.id(),
                 List.of(new SaleItemCommand(sku, new BigDecimal("5"), null)), cash("500.00"), operator);
+        flushAndClear();
+        List<CashbackEntry> earned = cashbackUseCase.listCustomerEntries(customer.id(), 0, 20).content().stream()
+                .filter(e -> e.type() == CashbackEntryType.EARNED).toList();
+        assertThat(earned.stream().map(CashbackEntry::amount).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .as("ganho da venda de R$ 500 (antes de liberar): %s", earned)
+                .isEqualByComparingTo("15.00");
         cashbackUseCase.releasePending(customer.id());
         flushAndClear();
-        assertThat(cashbackUseCase.getCustomerBalance(customer.id()).available()).isEqualByComparingTo("15.00");
+        assertThat(cashbackUseCase.getCustomerBalance(customer.id()).available())
+                .as("disponível depois de liberar a carência")
+                .isEqualByComparingTo("15.00");
         return new Scenario(operator, sku, customer, session);
     }
 
@@ -143,6 +160,27 @@ class CashbackRedemptionFlowIT {
                     assertThat(e.orderId()).isEqualTo(order.id());
                     assertThat(e.amount()).isEqualByComparingTo("-10.00");
                 });
+    }
+
+    /**
+     * O instante tem 700 ns além do microssegundo: o banco arredondaria para cima, e o ganho ficaria no futuro em
+     * relação ao próprio instante. Com o relógio do Windows andando a cada ~1 ms, isso zerava o saldo de vez em quando.
+     */
+    @Test
+    void lancamentoDisponivelAgora_entraNoSaldoDoMesmoInstante() {
+        Scenario sc = givenCustomerWithFifteenOfCashback();
+        sellOneRedeeming(sc, "0.00", "100.00");
+        flushAndClear();
+        // Ganho novo de R$ 3,00, em carência.
+        Instant agora = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusNanos(700);
+
+        assertThat(cashbackEntryRepository.releasePendingEarned(sc.customer().id(), agora)).isEqualTo(1);
+        flushAndClear();
+
+        assertThat(cashbackEntryRepository.sumAvailableByCustomerId(sc.customer().id(), agora))
+                .isEqualByComparingTo("18.00");
+        assertThat(cashbackEntryRepository.sumPendingByCustomerId(sc.customer().id(), agora))
+                .isEqualByComparingTo("0.00");
     }
 
     @Test

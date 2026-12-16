@@ -42,6 +42,14 @@ public interface StockBoxRepository {
     /** O pedido do PDV, numerado depois da baixa: carimba as caixas abertas por estas SAIDAs. */
     void assignOrder(Collection<Long> openMovementIds, Long orderId);
 
+    /** V238 — grava de que caixa saiu cada unidade da SAIDA. */
+    void registrarSaidas(Long movementId,
+            List<com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas.Saida> saidas);
+
+    /** V238 — por movimentação, na ordem do consumo. Sem registro (anterior à V238 ou sem caixas) fica fora do mapa. */
+    Map<Long, List<com.cernecommerce.core.domain.model.estoque.caixa.OrigemCaixa>> origensPorMovimento(
+            Collection<Long> movementIds);
+
     /** A composição da última entrada com caixas do SKU (caixas e o resto da entrada como soltas). */
     Optional<BoxComposition> lastComposition(String sku);
 

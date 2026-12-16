@@ -24,7 +24,12 @@ public enum ProductSortField {
     FATURAMENTO_PERIODO,
     ULTIMA_VENDA,
     CREATED_AT,
-    UPDATED_AT;
+    UPDATED_AT,
+    /**
+     * Busca de produtos (PROMPT_BACKEND_BUSCA_PRODUTOS §3.3): nota da busca, depois unidades vendidas em 30 dias,
+     * depois nome; a direção é ignorada. Sem {@code search}, vale {@code NAME ASC}.
+     */
+    RELEVANCIA;
 
     /** Os três de sempre, que a listagem JPA ({@code ProductRepository.findAll}) sabe ordenar. */
     public boolean basico() {

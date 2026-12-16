@@ -32,6 +32,8 @@ public class SeedConfig {
         "PERMISSION_READ",
         "AUDIT_READ",
         "ESTOQUE_PRODUCT_READ", "ESTOQUE_PRODUCT_MANAGE", "ESTOQUE_PRODUCT_PRICE_MANAGE",
+        // V239 — custo, margem e lucro na ficha rápida do produto.
+        "ESTOQUE_COST_READ",
         "ESTOQUE_WAREHOUSE_READ", "ESTOQUE_WAREHOUSE_MANAGE",
         "ESTOQUE_STOCK_MANAGE",
         "ESTOQUE_RESERVATION_READ",
@@ -49,6 +51,10 @@ public class SeedConfig {
         "CRM_CUSTOMER_DELETE",
         // V231 — clientes "de olho": ver, e marcar/ler a descrição.
         "CRM_CUSTOMER_ATENCAO_READ", "CRM_CUSTOMER_ATENCAO_MANAGE",
+        // V240 — criar, editar e apagar segmento salvo.
+        "CRM_SEGMENT_MANAGE",
+        // V241 — mesclar dois cadastros do mesmo cliente.
+        "CRM_CUSTOMER_MERGE",
         "USER_SECURITY_MANAGE", "CASHBACK_RATE_MANAGE", "CASHBACK_READ", "CASHBACK_ADJUST", "SALES_GOAL_MANAGE",
         "COMPRAS_READ", "COMPRAS_RECEIPT_MANAGE", "COMPRAS_SUPPLIER_MANAGE", "ECOMMERCE_READ",
         "FINANCEIRO_READ", "FINANCEIRO_CASH_FLOW_MANAGE", "LOGISTICA_READ",

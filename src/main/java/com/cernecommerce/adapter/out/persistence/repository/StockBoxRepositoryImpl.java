@@ -2,6 +2,8 @@ package com.cernecommerce.adapter.out.persistence.repository;
 
 import com.cernecommerce.adapter.out.persistence.entity.StockBoxEntity;
 import com.cernecommerce.core.domain.model.estoque.caixa.BoxComposition;
+import com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas;
+import com.cernecommerce.core.domain.model.estoque.caixa.OrigemCaixa;
 import com.cernecommerce.core.domain.model.estoque.caixa.StockBox;
 import com.cernecommerce.core.domain.model.estoque.caixa.StockBoxStatus;
 import com.cernecommerce.core.ports.out.estoque.StockBoxRepository;
@@ -120,6 +122,34 @@ public class StockBoxRepositoryImpl implements StockBoxRepository {
         named.update("UPDATE stock_box SET open_order_id = :pedido"
                         + " WHERE open_movement_id IN (:movimentos)",
                 new MapSqlParameterSource("pedido", orderId).addValue("movimentos", openMovementIds));
+    }
+
+    @Override
+    public void registrarSaidas(Long movementId, List<ConsumoCaixas.Saida> saidas) {
+        if (movementId == null || saidas == null || saidas.isEmpty()) {
+            return;
+        }
+        jpa.flush();
+        for (ConsumoCaixas.Saida s : saidas) {
+            jdbc.update("INSERT INTO stock_movement_box (movement_id, box_id, units) VALUES (?, ?, ?)",
+                    movementId, s.boxId(), s.unidades());
+        }
+    }
+
+    @Override
+    public Map<Long, List<OrigemCaixa>> origensPorMovimento(Collection<Long> movementIds) {
+        Map<Long, List<OrigemCaixa>> out = new HashMap<>();
+        if (movementIds == null || movementIds.isEmpty()) {
+            return out;
+        }
+        named.query("SELECT mb.movement_id, b.code, mb.units FROM stock_movement_box mb"
+                        + " LEFT JOIN stock_box b ON b.id = mb.box_id"
+                        + " WHERE mb.movement_id IN (:movimentos) ORDER BY mb.id",
+                new MapSqlParameterSource("movimentos", movementIds), rs -> {
+                    out.computeIfAbsent(rs.getLong("movement_id"), k -> new ArrayList<>())
+                            .add(new OrigemCaixa(rs.getString("code"), rs.getBigDecimal("units")));
+                });
+        return out;
     }
 
     @Override

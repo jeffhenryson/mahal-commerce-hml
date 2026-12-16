@@ -47,6 +47,7 @@ public class CashbackDTOConverter {
         dto.setReversesEntryId(entry.reversesEntryId());
         dto.setCreatedAt(entry.createdAt());
         dto.setReason(entry.reason());
+        dto.setRevokeReason(entry.revokeReason());
         return dto;
     }
 
@@ -55,6 +56,8 @@ public class CashbackDTOConverter {
         dto.setAvailable(balance.available());
         dto.setPending(balance.pending());
         dto.setExpiringSoon(balance.expiringSoon());
+        dto.setNextExpiryAt(balance.nextExpiryAt());
+        dto.setNextExpiryAmount(balance.nextExpiryAmount());
         return dto;
     }
 

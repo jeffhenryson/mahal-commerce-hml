@@ -84,7 +84,7 @@ public class FerramentasVendas implements ProvedorFerramentas {
                 numero(in, "clienteId"),
                 de == null ? null : inicioDoDia(de),
                 ate == null ? null : fimDoDia(ate),
-                null, null, numero, 0, limite(in, 10, 20), autenticacao()));
+                null, null, numero, null, 0, limite(in, 10, 20), autenticacao()));
 
         boolean detalhar = numero != null && page.content().size() == 1;
         ArrayNode itens = objeto().arrayNode();

@@ -38,7 +38,8 @@ final class CatalogoFiltroParser {
      * @param category lista de categorias separadas por vírgula
      * @param brand    lista de marcas separadas por vírgula
      */
-    static CatalogoConsulta parse(CatalogoListaParams p, ProductFilter base, String category, String brand) {
+    static CatalogoConsulta parse(CatalogoListaParams params, ProductFilter base, String category, String brand) {
+        CatalogoListaParams p = params == null ? CatalogoListaParams.vazio() : params;
         LocalDate vendasDe = data("vendasDe", p.vendasDe());
         LocalDate vendasAte = data("vendasAte", p.vendasAte());
         if ((vendasDe == null) != (vendasAte == null)) {
@@ -97,7 +98,9 @@ final class CatalogoFiltroParser {
                 data("cadastradoAte", p.cadastradoAte()),
                 intervaloDe("ultimaVendaDe", "ultimaVendaAte", p.ultimaVendaDe(), p.ultimaVendaAte()),
                 data("ultimaVendaAte", p.ultimaVendaAte()),
-                atributo(p.atributo()));
+                atributo(p.atributo()),
+                flag("incluirInativos", p.incluirInativos()),
+                p.aproximada() == null || p.aproximada().isBlank() || flag("aproximada", p.aproximada()));
     }
 
     // ------------------------------------------------------------------------------------------------

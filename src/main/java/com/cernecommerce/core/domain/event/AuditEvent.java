@@ -122,6 +122,10 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         /** V231 — cliente "de olho". Payload com customerId e nível antes/depois, nunca a descrição. */
         CUSTOMER_ATENCAO_MARKED, CUSTOMER_ATENCAO_UPDATED, CUSTOMER_ATENCAO_OCCURRENCE_ADDED,
         CUSTOMER_ATENCAO_REMOVED,
+        /** V240 — segmento salvo. Payload com segmentId e nome. */
+        CUSTOMER_SEGMENT_CREATED, CUSTOMER_SEGMENT_UPDATED, CUSTOMER_SEGMENT_DELETED,
+        /** V241 — dois cadastros viraram um. Payload com customerId (quem ficou), origemId e os ids por tabela. */
+        CUSTOMER_MERGED,
         // Ecommerce (ECM-F001, Fatia 8) — distinto de CUSTOMER_CREATED: nasce de autocadastro
         // público em /shop/register, não de um operador com CRM_CUSTOMER_MANAGE.
         CUSTOMER_MARKETPLACE_REGISTERED,

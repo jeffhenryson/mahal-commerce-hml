@@ -212,10 +212,25 @@ public class EstoqueController {
         this.produtoTesteUseCase = produtoTesteUseCase;
     }
 
+    /** Teto do {@code search} de {@code GET /estoque/products}; acima dele, 400 {@code INVALID_FILTER}. */
+    private static final int BUSCA_MAX = 100;
+
     @Operation(summary = "Lista produtos paginados, com busca, filtros e ordenação",
             description = "Todos os filtros são opcionais e combináveis; omitir todos devolve o "
-                    + "catálogo inteiro paginado, como antes. `search` casa por trecho em nome, SKU, "
-                    + "categoria ou marca, sem diferenciar maiúsculas nem acentos. `category` e `brand` "
+                    + "catálogo inteiro paginado, como antes.\n\n"
+                    + "**Busca** (PROMPT_BACKEND_BUSCA_PRODUTOS): `search` (até 100 caracteres, acima disso 400 "
+                    + "`INVALID_FILTER`) é separado em palavras, sem acento nem caixa, e o produto entra se **todas** "
+                    + "aparecerem, em qualquer ordem, no nome, SKU, marca, categoria, EAN, atributos ou nas variações "
+                    + "(SKU, EAN e atributos, ativas ou não). Plural casa com singular (`carvoes` acha Carvão) e medida "
+                    + "vale com e sem espaço (`50g` acha `50 g`). O termo inteiro igual ao SKU ou ao EAN do produto ou "
+                    + "de uma variação também acha o produto. `incluirInativos=true` traz inativos e arquivados "
+                    + "(`situacao` vence). Com `search`, a resposta sempre traz os campos da lista do catálogo.\n\n"
+                    + "Cada item traz `busca` (nota de 1 a 6, `variacaoCasada` e `termosCasados`), nulo sem `search`. "
+                    + "`sort=RELEVANCIA` ordena por nota, depois unidades vendidas em 30 dias, depois nome (sem "
+                    + "`search`, vale `NAME ASC`). Sem nenhum resultado exato, a busca repete tolerando erro de "
+                    + "digitação nas palavras de 4 letras ou mais, e a página vem com `aproximada: true`; "
+                    + "`aproximada=false` desliga isso.\n\n"
+                    + "`category` e `brand` "
                     + "são igualdade exata (sem diferenciar maiúsculas) e aceitam lista separada por "
                     + "vírgula.\n\n"
                     + "**Arquivados (EST-F054) ficam fora por padrão**, inclusive na busca do PDV. "
@@ -241,10 +256,10 @@ public class EstoqueController {
     })
     @GetMapping("/products")
     @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
-    public ResponseEntity<PageResult<ProductResponseDTO>> listProducts(
+    public ResponseEntity<com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO> listProducts(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
-            @RequestParam(required = false) @Size(max = 100) String search,
+            @RequestParam(required = false) String search,
             @RequestParam(required = false) @Size(max = 1000) String category,
             @RequestParam(required = false) @Size(max = 1000) String brand,
             @RequestParam(required = false) Boolean active,
@@ -258,21 +273,34 @@ public class EstoqueController {
             @RequestParam(defaultValue = "ASC") SortDirection direction,
             @org.springdoc.core.annotations.ParameterObject
             com.cernecommerce.adapter.in.dtos.request.CatalogoListaParams catalogo) {
+        if (search != null && search.length() > BUSCA_MAX) {
+            throw new com.cernecommerce.core.domain.exception.estoque.InvalidCatalogFilterException("search",
+                    "até " + BUSCA_MAX + " caracteres");
+        }
+        // Busca de produtos (fatia A): toda busca passa pelo motor do catálogo, para ser uma só em qualquer tela.
+        boolean temBusca = search != null && !search.isBlank();
         boolean listaNoServidor = catalogoListaUseCase != null
                 && ((catalogo != null && catalogo.algumPreenchido()) || !sort.basico()
-                        || temVirgula(category) || temVirgula(brand));
+                        || temVirgula(category) || temVirgula(brand) || temBusca);
         if (listaNoServidor) {
             ProductFilter base = new ProductFilter(search, null, null, active, type, kitComponentEligible, status,
                     sessionProduct, archived, visibleInMarketplace);
             com.cernecommerce.core.domain.model.estoque.CatalogoConsulta consulta = CatalogoFiltroParser.parse(
                     catalogo, base, category, brand);
-            PageResult<com.cernecommerce.core.domain.model.estoque.CatalogoItem> result =
+            com.cernecommerce.core.domain.model.estoque.CatalogoPagina pagina =
                     catalogoListaUseCase.listar(consulta, page, size, sort, direction);
+            PageResult<com.cernecommerce.core.domain.model.estoque.CatalogoItem> result = pagina.pagina();
             List<ProductResponseDTO> itens = result.content().stream().map(converter::toResponse).toList();
             preencherTeste(itens);
             preencherCaixas(itens, catalogo == null ? null : catalogo.warehouseCode());
-            return ResponseEntity.ok(new PageResult<>(itens,
-                    result.page(), result.size(), result.totalElements(), result.totalPages()));
+            preencherApelidos(itens);
+            preencherVariacoes(itens);
+            return ResponseEntity.ok(new com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO(itens,
+                    result.page(), result.size(), result.totalElements(), result.totalPages(), pagina.aproximada(),
+                    pagina.sinonimosAplicados().stream()
+                            .map(a -> new com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO
+                                    .SinonimoAplicadoResponseDTO(a.termo(), a.expandiuPara()))
+                            .toList()));
         }
         ProductFilter filter = new ProductFilter(search, category, brand, active, type, kitComponentEligible, status,
                 sessionProduct, archived, visibleInMarketplace);
@@ -286,7 +314,82 @@ public class EstoqueController {
                 }).toList(),
                 result.page(), result.size(), result.totalElements(), result.totalPages());
         preencherCaixas(response.content(), null);
-        return ResponseEntity.ok(response);
+        preencherApelidos(response.content());
+        preencherVariacoes(response.content());
+        return ResponseEntity.ok(new com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO(
+                response.content(), response.page(), response.size(), response.totalElements(),
+                response.totalPages(), false, List.of()));
+    }
+
+    /** Busca de produtos, fatia F (V237): cadastro e vendas em 30 dias de cada variação. */
+    private com.cernecommerce.core.ports.in.DadosVariacaoUseCase dadosVariacaoUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDadosVariacaoUseCase(com.cernecommerce.core.ports.in.DadosVariacaoUseCase dadosVariacaoUseCase) {
+        this.dadosVariacaoUseCase = dadosVariacaoUseCase;
+    }
+
+    private ProductResponseDTO comVariacoes(ProductResponseDTO dto) {
+        if (dto != null) {
+            preencherVariacoes(List.of(dto));
+        }
+        return dto;
+    }
+
+    /** {@code createdAt} e {@code vendidos30d} das variações de todos os itens, numa consulta só. */
+    private void preencherVariacoes(List<ProductResponseDTO> itens) {
+        if (dadosVariacaoUseCase == null || itens == null) {
+            return;
+        }
+        List<ProductResponseDTO> comGrade = itens.stream()
+                .filter(i -> i.getId() != null && i.getVariants() != null && !i.getVariants().isEmpty()).toList();
+        if (comGrade.isEmpty()) {
+            return;
+        }
+        Map<Long, com.cernecommerce.core.domain.model.estoque.DadosVariacao> dados = dadosVariacaoUseCase.porProdutos(
+                comGrade.stream().map(ProductResponseDTO::getId).toList());
+        comGrade.stream().flatMap(i -> i.getVariants().stream()).forEach(v -> {
+            com.cernecommerce.core.domain.model.estoque.DadosVariacao d = dados.get(v.getId());
+            if (d != null) {
+                v.setCreatedAt(d.createdAt());
+                v.setVendidos30d(d.vendidos30d());
+            }
+        });
+    }
+
+    /** Busca de produtos, fatia C (V234): apelidos do produto. */
+    private com.cernecommerce.core.ports.in.ApelidosProdutoUseCase apelidosUseCase;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setApelidosUseCase(com.cernecommerce.core.ports.in.ApelidosProdutoUseCase apelidosUseCase) {
+        this.apelidosUseCase = apelidosUseCase;
+    }
+
+    /** {@code aliases} de cada item (lista vazia para quem não tem), numa consulta só. */
+    private void preencherApelidos(List<ProductResponseDTO> itens) {
+        if (apelidosUseCase == null || itens == null || itens.isEmpty()) {
+            return;
+        }
+        Map<Long, List<String>> porProduto = apelidosUseCase.porProduto(
+                itens.stream().map(ProductResponseDTO::getId).filter(java.util.Objects::nonNull).toList());
+        for (ProductResponseDTO i : itens) {
+            i.setAliases(porProduto.getOrDefault(i.getId(), List.of()));
+        }
+    }
+
+    /**
+     * Grava os apelidos do pedido, se vieram, e devolve o DTO com a lista atual. Nulo não mexe: o PATCH sem
+     * {@code aliases} mantém a lista.
+     */
+    private void aplicarApelidos(String sku, List<String> aliases, ProductResponseDTO dto) {
+        if (apelidosUseCase == null) {
+            return;
+        }
+        if (aliases != null) {
+            dto.setAliases(apelidosUseCase.definir(sku, aliases));
+        } else {
+            preencherApelidos(List.of(dto));
+        }
     }
 
     /** V223/V224 — caixas: o interruptor e o resumo do SKU, só nas listas e no detalhe. */
@@ -376,7 +479,8 @@ public class EstoqueController {
         ProductResponseDTO dto = converter.toResponse(product);
         dto.setTestProduct(estoqueUseCase.isTestProduct(product.sku()));
         preencherCaixas(List.of(dto), null);
-        return ResponseEntity.ok(dto);
+        preencherApelidos(List.of(dto));
+        return ResponseEntity.ok(comVariacoes(dto));
     }
 
     @Operation(summary = "Marca ou desmarca o produto como Produto em teste (V219, V222)",
@@ -490,7 +594,7 @@ public class EstoqueController {
     @PreAuthorize("hasAuthority('ESTOQUE_PRODUCT_READ')")
     public ResponseEntity<ProductResponseDTO> getProductByBarcode(
             @PathVariable @NotBlank @Size(min = 8, max = 14) String barcode) {
-        return ResponseEntity.ok(converter.toResponse(estoqueUseCase.findProductByBarcode(barcode)));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(estoqueUseCase.findProductByBarcode(barcode))));
     }
 
     // ── Categorias do catálogo ───────────────────────────────────────────────
@@ -824,6 +928,10 @@ public class EstoqueController {
             + "and (!#request.touchesStock() or hasAuthority('ESTOQUE_STOCK_MANAGE'))")
     public ResponseEntity<ProductResponseDTO> createProduct(@Valid @RequestBody ProductRequest request,
             Authentication authentication) {
+        // Apelido inválido recusa antes de cadastrar: o produto não pode nascer e o pedido voltar 400.
+        if (apelidosUseCase != null && request.getAliases() != null) {
+            apelidosUseCase.conferir(request.getAliases());
+        }
         List<ProductVariant> variants = converter.toVariants(request.getVariants());
         InitialStockRequest initialStock = request.getInitialStock();
         Product created = estoqueUseCase.createProduct(request.getSku(), request.getName(), request.getCategory(),
@@ -842,8 +950,9 @@ public class EstoqueController {
                 request.getKitMode(), converter.toKitItemCommands(request.getKitItems()));
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_CREATED,
                 authentication.getName(), Map.of("sku", created.sku())));
-        return ResponseEntity.created(URI.create("/estoque/products/" + created.sku()))
-                .body(converter.toResponse(created));
+        ProductResponseDTO body = converter.toResponse(created);
+        aplicarApelidos(created.sku(), request.getAliases(), body);
+        return ResponseEntity.created(URI.create("/estoque/products/" + created.sku())).body(comVariacoes(body));
     }
 
     @Operation(summary = "Liga ou desliga produtos no app em lote",
@@ -863,7 +972,8 @@ public class EstoqueController {
                     + "Não altera o SKU nem as variações. Mandar o bloco `pricing` exige "
                     + "`ESTOQUE_PRODUCT_PRICE_MANAGE` além de `ESTOQUE_PRODUCT_MANAGE`. "
                     + "`type` (EST-F055) reclassifica só entre `SIMPLES` e `USO_SALAO`; em `USO_SALAO` os "
-                    + "flags de canal e de kit ficam `false`.")
+                    + "flags de canal e de kit ficam `false`. `aliases` (apelidos), se vier, substitui a lista; "
+                    + "apelido fora das regras dá 400 `ALIAS_INVALIDO` e nada é gravado.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Atualizado", content = @Content(schema = @Schema(implementation = ProductResponseDTO.class))),
             @ApiResponse(responseCode = "400", description = "Requisição inválida", content = @Content),
@@ -883,6 +993,9 @@ public class EstoqueController {
     public ResponseEntity<ProductResponseDTO> updateProduct(
             @PathVariable @NotBlank @Size(min = 3, max = 50) String sku,
             @Valid @RequestBody ProductPatchRequest request, Authentication authentication) {
+        if (apelidosUseCase != null && request.getAliases() != null) {
+            apelidosUseCase.conferir(request.getAliases());
+        }
         // Atributos ausentes precisam chegar como null ("não mexer"), não como lista vazia
         // ("apagar todos") — por isso a conversão só acontece quando o campo veio no corpo.
         Product updated = estoqueUseCase.updateProduct(sku, request.getName(), request.getCategory(),
@@ -913,7 +1026,8 @@ public class EstoqueController {
         }
         ProductResponseDTO dto = converter.toResponse(updated);
         dto.setTestProduct(estoqueUseCase.isTestProduct(updated.sku()));
-        return ResponseEntity.ok(dto);
+        aplicarApelidos(updated.sku(), request.getAliases(), dto);
+        return ResponseEntity.ok(comVariacoes(dto));
     }
 
     @Operation(summary = "Acrescenta uma ou mais variações novas à grade de um produto já existente",
@@ -940,7 +1054,7 @@ public class EstoqueController {
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED,
                 authentication.getName(), Map.of("sku", sku, "variantsAdded",
                         String.valueOf(newVariants.size()))));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Altera parcialmente uma variação já existente (não altera o SKU dela)",
@@ -968,7 +1082,7 @@ public class EstoqueController {
                 converter.toPricing(request.getPricing()), request.getBarcode(), request.getImageUrl());
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED,
                 authentication.getName(), Map.of("sku", sku, "variantSku", variantSku)));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Remove de fato uma variação da grade",
@@ -994,7 +1108,7 @@ public class EstoqueController {
         Product updated = estoqueUseCase.deleteVariant(sku, variantSku);
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED,
                 authentication.getName(), Map.of("sku", sku, "variantSku", variantSku, "variantDeleted", true)));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Descarta um rascunho de produto ou kit (EST-F026)",
@@ -1107,7 +1221,7 @@ public class EstoqueController {
         publisher.publishEvent(AuditEvent.of(
                 request.getActive() ? EventType.PRODUCT_ACTIVATED : EventType.PRODUCT_DEACTIVATED,
                 authentication.getName(), Map.of("sku", updated.sku())));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Libera ou bloqueia a venda do produto base com variações (EST-F036)",
@@ -1129,7 +1243,7 @@ public class EstoqueController {
         Product updated = estoqueUseCase.setParentSellable(sku, request.getParentSellable());
         publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_UPDATED, authentication.getName(),
                 Map.of("sku", updated.sku(), "parentSellable", updated.parentSellable())));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Ativa ou desativa o rastreamento de lote e validade de um produto (EST-F008)",
@@ -1150,7 +1264,7 @@ public class EstoqueController {
         publisher.publishEvent(AuditEvent.of(
                 request.getLotTracked() ? EventType.PRODUCT_LOT_TRACKED_ENABLED : EventType.PRODUCT_LOT_TRACKED_DISABLED,
                 authentication.getName(), Map.of("sku", updated.sku())));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Troca o SKU de um produto ou variação (EST-F030)",
@@ -1177,7 +1291,7 @@ public class EstoqueController {
             publisher.publishEvent(AuditEvent.of(EventType.PRODUCT_SKU_CHANGED,
                     authentication.getName(), Map.of("oldSku", sku, "newSku", newSku, "productSku", updated.sku())));
         }
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Lista os lotes de um SKU em um depósito (EST-F008)",
@@ -2234,7 +2348,7 @@ public class EstoqueController {
         Product updated = estoqueUseCase.defineKitRecipe(sku, converter.toKitComponentCommands(request));
         publisher.publishEvent(AuditEvent.of(EventType.KIT_RECIPE_CHANGED, authentication.getName(),
                 Map.of("sku", sku, "componentCount", request.getComponents().size())));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     @Operation(summary = "Consulta a receita vigente de um kit",
@@ -2270,7 +2384,7 @@ public class EstoqueController {
         Product updated = estoqueUseCase.clearKitRecipe(sku);
         publisher.publishEvent(AuditEvent.of(EventType.KIT_RECIPE_CHANGED, authentication.getName(),
                 Map.of("sku", sku, "componentCount", 0)));
-        return ResponseEntity.ok(converter.toResponse(updated));
+        return ResponseEntity.ok(comVariacoes(converter.toResponse(updated)));
     }
 
     // ------------------------------------------------------------------------------------

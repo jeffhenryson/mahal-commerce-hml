@@ -167,11 +167,11 @@
 			<artifactId>spring-boot-h2console</artifactId>
 		</dependency>
 
-		<!-- H2 Database -->
+		<!-- H2 Database. Escopo compile (e não runtime) porque H2BuscaDocumentoTrigger implementa org.h2.api.Trigger
+		     para manter product.search_document no perfil dev; o jar empacotado é o mesmo. -->
 		<dependency>
 			<groupId>com.h2database</groupId>
 			<artifactId>h2</artifactId>
-			<scope>runtime</scope>
 		</dependency>
 
 		<!-- SpringJPA -->

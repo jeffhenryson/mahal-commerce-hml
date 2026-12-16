@@ -10,6 +10,7 @@ import com.cernecommerce.core.domain.model.estoque.CatalogoConsulta.Atributo;
 import com.cernecommerce.core.domain.model.estoque.CatalogoConsulta.EstoqueSituacao;
 import com.cernecommerce.core.domain.model.estoque.CatalogoConsulta.Situacao;
 import com.cernecommerce.core.domain.model.estoque.CatalogoMetricas;
+import com.cernecommerce.core.domain.model.estoque.busca.BuscaDoItem;
 import com.cernecommerce.core.domain.model.estoque.Pricing;
 import com.cernecommerce.core.domain.model.estoque.ProductFilter;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
@@ -57,6 +58,7 @@ class CatalogoListaJdbcIT {
     @Autowired WarehouseJpaRepository warehouseJpaRepository;
     @Autowired StockBalanceJpaRepository stockBalanceJpaRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.cernecommerce.core.ports.in.ApelidosProdutoUseCase apelidos;
     @PersistenceContext EntityManager em;
 
     /** Venda no meio da janela de março. */
@@ -230,6 +232,256 @@ class CatalogoListaJdbcIT {
     }
 
     // ------------------------------------------------------------------------------------------------
+    // Busca de produtos (PROMPT_BACKEND_BUSCA_PRODUTOS, fatia A). O token do teste vai junto no termo, para
+    // não ver produto de outro teste.
+    // ------------------------------------------------------------------------------------------------
+
+    @Test
+    void busca_palavrasEmQualquerOrdem() {
+        produto("TM", "Tangiers Melancia", "1.00", "10.00", "ATIVO", null);
+        produto("TU", "Tangiers Uva", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+
+        assertThat(busca("melancia tangiers")).containsExactly("TM");
+        assertThat(busca("tangiers")).containsExactlyInAnyOrder("TM", "TU");
+    }
+
+    @Test
+    void busca_achaPelaVariacao_ePeloNome() {
+        produto("LK", "Luky Essência 50 g", "1.00", "10.00", "ATIVO", null);
+        variacao("LK", sku("LK") + "-LAR", "Sabor", "Laranja", null);
+        produto("ZL", "Zigy Laranja", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+
+        assertThat(busca("laranja")).containsExactlyInAnyOrder("LK", "ZL");
+        // A variação fora do ar também entra no documento.
+        jdbc.update("UPDATE product_variant SET active = FALSE WHERE sku = ?", sku("LK") + "-LAR");
+        assertThat(busca("laranja")).containsExactlyInAnyOrder("LK", "ZL");
+    }
+
+    @Test
+    void busca_pluralViraSingular_eMedidaNasDuasGrafias() {
+        produto("LK", "Luky Essência 50 g", "1.00", "10.00", "ATIVO", null);
+        produto("CV", "Carvão de Coco", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+
+        assertThat(busca("essencias")).containsExactly("LK");
+        assertThat(busca("ESSÊNCIA")).containsExactly("LK");
+        assertThat(busca("carvoes")).containsExactly("CV");
+        assertThat(busca("50g")).containsExactly("LK");
+        assertThat(busca("50 g")).containsExactly("LK");
+    }
+
+    @Test
+    void busca_codigoExato_doProdutoEDaVariacao() {
+        String eanProduto = ean();
+        String eanVariacao = ean();
+        produto("PM", "Piteira Murano", "1.00", "10.00", "ATIVO", null);
+        jdbc.update("UPDATE product SET barcode = ? WHERE id = ?", eanProduto, ids.get("PM"));
+        variacao("PM", sku("PM") + "-AZ", "Cor", "Azul #0000ff", eanVariacao);
+        em.flush();
+
+        assertThat(buscaSemToken(eanProduto)).containsExactly("PM");
+        assertThat(buscaSemToken(eanVariacao)).containsExactly("PM");
+        assertThat(buscaSemToken(sku("PM").toLowerCase() + "-az")).containsExactly("PM");
+        // O hex da cor não entra no documento; o nome da cor, sim.
+        assertThat(busca("azul")).containsExactly("PM");
+        assertThat(busca("0000ff")).isEmpty();
+    }
+
+    @Test
+    void busca_oTriggerRemontaODocumento() {
+        jdbc.update("UPDATE product SET name = ? WHERE id = ?", token + " Kiwi", ids.get("A"));
+        jdbc.update("UPDATE product_attribute SET attr_value = 'Abacaxi' WHERE attr_value = 'Uva'"
+                + " AND variant_id = (SELECT id FROM product_variant WHERE sku = ?)", sku("V") + "-UVA");
+
+        assertThat(busca("kiwi")).containsExactly("A");
+        assertThat(busca("alpha")).isEmpty();
+        assertThat(busca("abacaxi")).containsExactly("V");
+    }
+
+    @Test
+    void busca_incluirInativos_trazInativoEArquivado_masSituacaoManda() {
+        produto("IN", "Inativo Kiwi", "1.00", "10.00", "ATIVO", null);
+        jdbc.update("UPDATE product SET active = FALSE WHERE id = ?", ids.get("IN"));
+        em.flush();
+
+        assertThat(filtra(q -> q.base = filtroDeBusca("kiwi", true))).isEmpty();
+        assertThat(filtra(q -> {
+            q.base = filtroDeBusca("kiwi", true);
+            q.incluirInativos = true;
+        })).containsExactly("IN");
+        assertThat(filtra(q -> q.base = filtroDeBusca("xadrez", null))).isEmpty();
+        assertThat(filtra(q -> {
+            q.base = filtroDeBusca("xadrez", null);
+            q.incluirInativos = true;
+        })).containsExactly("X");
+        assertThat(filtra(q -> {
+            q.base = filtroDeBusca("xadrez", null);
+            q.incluirInativos = true;
+            q.situacao = EnumSet.of(Situacao.ATIVO);
+        })).isEmpty();
+    }
+
+    // Fatia B: nota, ordem por relevância, variação e termos casados, passada aproximada.
+
+    @Test
+    void busca_notaEOrdemPorRelevancia_comVendas30dNoDesempate() {
+        produto("LT", "Laranja Tangiers", "1.00", "10.00", "ATIVO", null);
+        produto("FR", "provisorio", "1.00", "10.00", "ATIVO", null);
+        jdbc.update("UPDATE product SET name = ? WHERE id = ?", "Essência " + token + " Laranja", ids.get("FR"));
+        produto("ZL", "Zigy Laranja", "1.00", "10.00", "ATIVO", null);
+        produto("Z2", "Zulu Laranja", "1.00", "10.00", "ATIVO", null);
+        venda(sku("Z2"), "5", T);
+        produto("LK", "Luky Essência 50 g", "1.00", "10.00", "ATIVO", null);
+        variacao("LK", sku("LK") + "-LAR", "Sabor", "Laranja", null);
+        saldo(sku("LK") + "-LAR", "9");
+        em.flush();
+
+        PageResult<CatalogoMetricas> r = listar(q -> q.base = filtroDeBusca("laranja", null),
+                ProductSortField.RELEVANCIA, SortDirection.DESC, 0, 20, false);
+
+        // 5 começa com o termo, 4 contém a frase, 3 todas as palavras no nome (Zulu vendeu e vem antes), 2 variação.
+        assertThat(ordem(r)).containsExactly("LT", "FR", "Z2", "ZL", "LK");
+        assertThat(r.content()).extracting(m -> m.busca().nota()).containsExactly(5, 4, 3, 3, 2);
+        BuscaDoItem luky = de(r, "LK").busca();
+        assertThat(luky.variacaoCasada().sku()).isEqualTo(sku("LK") + "-LAR");
+        assertThat(luky.variacaoCasada().rotulo()).isEqualTo("Laranja");
+        assertThat(luky.variacaoCasada().estoque()).isEqualByComparingTo("9");
+        assertThat(luky.termosCasados()).containsExactly(token.toLowerCase(), "laranja");
+        assertThat(de(r, "ZL").busca().variacaoCasada()).isNull();
+    }
+
+    @Test
+    void busca_codigoDaVariacao_nota6_comAVariacao() {
+        String ean = ean();
+        produto("PM", "Piteira Murano", "1.00", "10.00", "ATIVO", null);
+        variacao("PM", sku("PM") + "-AZ", "Cor", "Azul #0000ff", ean);
+        em.flush();
+
+        PageResult<CatalogoMetricas> r = listar(q -> q.base = new ProductFilter(ean, null, null, null),
+                ProductSortField.RELEVANCIA, SortDirection.ASC, 0, 20, false);
+
+        assertThat(ordem(r)).containsExactly("PM");
+        BuscaDoItem b = r.content().get(0).busca();
+        assertThat(b.nota()).isEqualTo(6);
+        assertThat(b.variacaoCasada().sku()).isEqualTo(sku("PM") + "-AZ");
+        assertThat(b.variacaoCasada().rotulo()).isEqualTo("Azul");
+    }
+
+    @Test
+    void busca_semSearch_naoTemBusca() {
+        PageResult<CatalogoMetricas> r = listar(q -> {
+                    q.base = ProductFilter.EMPTY;
+                    q.situacao = EnumSet.of(Situacao.EXCLUIDO);
+                },
+                ProductSortField.NAME, SortDirection.ASC, 0, 100, false);
+        assertThat(r.content()).isNotEmpty().allSatisfy(m -> assertThat(m.busca()).isNull());
+    }
+
+    @Test
+    void busca_passadaAproximada_achaComErroDeDigitacao_nota1() {
+        produto("PM", "Piteira Murano", "1.00", "10.00", "ATIVO", null);
+        jdbc.update("UPDATE product SET brand = 'Gorila' WHERE id = ?", ids.get("PM"));
+        em.flush();
+
+        assertThat(busca("piteira gorrila")).isEmpty();
+
+        CatalogoListaQuery.Pedido exato = pedido(q -> q.base = filtroDeBusca("piteira gorrila", null),
+                ProductSortField.RELEVANCIA, SortDirection.ASC, 0, 20, false, Instant.parse("2031-03-31T12:00:00Z"));
+        PageResult<CatalogoMetricas> r = query.listar(exato.aproximado());
+
+        assertThat(ordem(r)).containsExactly("PM");
+        assertThat(r.content().get(0).busca().nota()).isEqualTo(1);
+        assertThat(r.content().get(0).busca().termosCasados()).contains("piteira", "gorila");
+    }
+
+    // Fatia C: apelidos no documento e contando como nome na nota.
+
+    @Test
+    void busca_apelidoContaComoNome_nota5_eDoisProdutosComOMesmoApelido() {
+        produto("FA", "Fornilho Alumínio", "1.00", "10.00", "ATIVO", null);
+        produto("FC", "Fornilho Cerâmica", "1.00", "10.00", "ATIVO", null);
+        produto("CV", "Carvão de coco", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+        assertThat(busca("rosh")).isEmpty();
+
+        apelidos.definir(sku("FA"), List.of(token + " Rosh"));
+        apelidos.definir(sku("FC"), List.of(token + " rosh", "cerâmica"));
+        em.flush();
+
+        PageResult<CatalogoMetricas> r = listar(q -> q.base = filtroDeBusca("rosh", null),
+                ProductSortField.RELEVANCIA, SortDirection.DESC, 0, 20, false);
+        assertThat(ordem(r)).containsExactlyInAnyOrder("FA", "FC");
+        // O apelido começa com o termo: nota 5, como se fosse o nome.
+        assertThat(r.content()).extracting(m -> m.busca().nota()).containsOnly(5);
+    }
+
+    @Test
+    void busca_trocarOsApelidos_atualizaODocumento_eOIgualAoNomeEDescartado() {
+        produto("FA", "Fornilho Alumínio", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+
+        List<String> gravados = apelidos.definir(sku("FA"), List.of("Rosh", "ROSH", " " + token + " fornilho aluminio "));
+        assertThat(gravados).containsExactly("Rosh");
+        em.flush();
+        assertThat(busca("rosh")).containsExactly("FA");
+
+        apelidos.definir(sku("FA"), List.of("bowl"));
+        em.flush();
+        assertThat(busca("rosh")).isEmpty();
+        assertThat(busca("bowl")).containsExactly("FA");
+        assertThat(apelidos.porProduto(List.of(ids.get("FA")))).containsEntry(ids.get("FA"), List.of("bowl"));
+
+        apelidos.definir(sku("FA"), List.of());
+        em.flush();
+        assertThat(busca("bowl")).isEmpty();
+        assertThat(apelidos.porProduto(List.of(ids.get("FA")))).isEmpty();
+    }
+
+    // Fatia D: sinônimos (o serviço os resolve; aqui eles chegam prontos no pedido).
+
+    @Test
+    void busca_sinonimo_expandeAPalavra_eARaiz_numSentidoSo() {
+        produto("NA", "Narguilé Aladin", "1.00", "10.00", "ATIVO", null);
+        produto("NG", "Fornilho Narga", "1.00", "10.00", "ATIVO", null);
+        em.flush();
+        com.cernecommerce.core.domain.model.estoque.busca.Sinonimos s =
+                new com.cernecommerce.core.domain.model.estoque.busca.Sinonimos(
+                        Map.of("narga", List.of("narguile")));
+
+        assertThat(busca("narga")).containsExactly("NG");
+        PageResult<CatalogoMetricas> r = query.listar(pedido(q -> q.base = filtroDeBusca("nargas", null),
+                ProductSortField.RELEVANCIA, SortDirection.DESC, 0, 20, false, Instant.parse("2031-03-31T12:00:00Z"))
+                .comSinonimos(s));
+        assertThat(ordem(r)).containsExactlyInAnyOrder("NA", "NG");
+        // Todas as palavras no nome, uma delas pelo sinônimo: nota 3.
+        assertThat(de(r, "NA").busca().nota()).isEqualTo(3);
+        assertThat(de(r, "NA").busca().termosCasados()).containsExactly(token.toLowerCase(), "nargas", "narguile");
+
+        // Num sentido só: buscar "narguile" não acha o "Fornilho Narga".
+        assertThat(query.listar(pedido(q -> q.base = filtroDeBusca("narguile", null),
+                ProductSortField.NAME, SortDirection.ASC, 0, 20, false, Instant.parse("2031-03-31T12:00:00Z"))
+                .comSinonimos(s)).content()).extracting(CatalogoMetricas::productId).containsExactly(ids.get("NA"));
+    }
+
+    private List<String> busca(String termo) {
+        return filtra(q -> q.base = filtroDeBusca(termo, null));
+    }
+
+    private List<String> buscaSemToken(String termo) {
+        return filtra(q -> q.base = new ProductFilter(termo, null, null, null));
+    }
+
+    private ProductFilter filtroDeBusca(String termo, Boolean ativo) {
+        return new ProductFilter(token + " " + termo, null, null, ativo);
+    }
+
+    private static String ean() {
+        return String.valueOf(7_000_000_000_000L + (long) (Math.random() * 999_999_999_999L));
+    }
+
+    // ------------------------------------------------------------------------------------------------
 
     private List<String> filtra(Consumer<Q> ajuste) {
         return ordem(listar(ajuste, ProductSortField.NAME, SortDirection.ASC, 0, 20, true));
@@ -259,6 +511,35 @@ class CatalogoListaJdbcIT {
     private CatalogoMetricas de(PageResult<CatalogoMetricas> r, String chave) {
         return r.content().stream().filter(m -> m.productId() == ids.get(chave)).findFirst().orElseThrow();
     }
+
+    /** Busca de produtos, fatia F: cadastro e vendas em 30 dias de cada variação. */
+    @Test
+    void dadosDaVariacao_contaSoVendaValidaDentroDaJanela() {
+        Instant desde = T.minus(java.time.Duration.ofDays(30));
+        produto("F", "Essência Grade", "1.00", "10.00", "ATIVO", null);
+        variacao("F", sku("F") + "-UVA", "Sabor", "Uva", null);
+        variacao("F", sku("F") + "-KIWI", "Sabor", "Kiwi", null);
+        venda(sku("F") + "-UVA", "3", T);
+        venda(sku("F") + "-UVA", "2", desde);
+        venda(sku("F") + "-UVA", "40", desde.minusSeconds(1));
+        Long reembolsado = venda(sku("F") + "-UVA", "100", T);
+        jdbc.update("UPDATE sales_order SET status = 'REEMBOLSADO' WHERE id = ?", reembolsado);
+        // Venda pelo SKU do pai não é de nenhuma variação.
+        venda(sku("F"), "7", T);
+
+        var dados = dadosVariacao.porProdutos(List.of(ids.get("F")), desde);
+
+        Long uva = jdbc.queryForObject("SELECT id FROM product_variant WHERE sku = ?", Long.class, sku("F") + "-UVA");
+        Long kiwi = jdbc.queryForObject("SELECT id FROM product_variant WHERE sku = ?", Long.class,
+                sku("F") + "-KIWI");
+        assertThat(dados).containsOnlyKeys(uva, kiwi);
+        assertThat(dados.get(uva).vendidos30d()).isEqualByComparingTo("5");
+        assertThat(dados.get(kiwi).vendidos30d()).isEqualByComparingTo("0");
+        assertThat(dados.get(kiwi).createdAt()).isNotNull();
+    }
+
+    @Autowired
+    private DadosVariacaoJdbc dadosVariacao;
 
     private String sku(String chave) {
         return token + "-" + chave;
@@ -312,6 +593,7 @@ class CatalogoListaJdbcIT {
         Set<EstoqueSituacao> estoqueSituacao;
         Integer semVendaDias;
         boolean nuncaVendido, emAlta, semFoto, semCusto, semEan, margemBaixa, comVariacoes, produtoTeste;
+        boolean incluirInativos;
         CatalogoConsulta.Faixa custo, vendidos;
         Atributo atributo;
 
@@ -319,7 +601,7 @@ class CatalogoListaJdbcIT {
             return new CatalogoConsulta(base, null, null, situacao, estoqueSituacao, semVendaDias, nuncaVendido,
                     emAlta, semFoto, semCusto, semEan, false, false, margemBaixa, false, false, false, null,
                     comVariacoes, false, false, produtoTeste, null, custo, null, null, null, vendidos, null, null,
-                    null, null, null, null, null, null, atributo);
+                    null, null, null, null, null, null, atributo, incluirInativos);
         }
     }
 }

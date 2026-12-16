@@ -29,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * {@link ClienteListaQuery} em SQL puro, no padrão de {@link CatalogoListaJdbc}: o SQL é montado de fragmentos
@@ -47,6 +48,8 @@ public class ClienteListaJdbc implements ClienteListaQuery {
     /** Unidades da linha que não foram devolvidas. */
     private static final String ITEM_NAO_DEVOLVIDO = " AND oi.quantity > COALESCE((SELECT SUM(ri.quantity)"
             + " FROM order_item_refund ri WHERE ri.order_id = oi.order_id AND ri.order_item_id = oi.id), 0)";
+
+    private static final int MAX_IDS_PARAMETRO = 1000;
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -141,10 +144,15 @@ public class ClienteListaJdbc implements ClienteListaQuery {
         params.addValue("limiteMesa", consulta.limiteMesa());
 
         // Com ids (a ficha, o export da seleção), só os pedidos e lançamentos deles são lidos.
+        // Muitos ids (um segmento salvo) passariam do teto de parâmetros do Postgres: vão uma vez só, como números.
         String soIds = "";
-        if (c.ids() != null) {
+        String soEstes = "";
+        if (c.ids() != null && c.ids().size() <= MAX_IDS_PARAMETRO) {
             params.addValue("ids", c.ids());
             soIds = " AND %s.customer_id IN (:ids)";
+            soEstes = " AND c.id IN (:ids)";
+        } else if (c.ids() != null) {
+            soEstes = " AND c.id IN (" + c.ids().stream().map(String::valueOf).collect(Collectors.joining(",")) + ")";
         }
         String noPeriodo = "";
         if (c.ultimos12Meses()) {
@@ -237,7 +245,7 @@ public class ClienteListaJdbc implements ClienteListaQuery {
                 .append(filtrosDeSempre(f, params))
                 .append(filtrosDeCadastro(c.cadastro(), hoje, params))
                 .append(filtrosDeCompra(c.compra(), hoje, params))
-                .append(c.ids() == null ? "" : " AND c.id IN (:ids)")
+                .append(soEstes)
                 .append(")");
         return sql.toString();
     }

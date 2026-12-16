@@ -511,8 +511,9 @@ class CoreBeanConfig {
     @Bean
     OfflineSaleUseCase offlineSaleUseCase(PdvUseCase pdvUseCase,
             OfflineSaleRejectionRepository offlineSaleRejectionRepository,
-            AuditEventPublisherPort auditEventPublisherPort) {
-        return new OfflineSaleService(pdvUseCase, offlineSaleRejectionRepository, auditEventPublisherPort);
+            AuditEventPublisherPort auditEventPublisherPort, CustomerRepository customerRepository) {
+        return new OfflineSaleService(pdvUseCase, offlineSaleRejectionRepository, auditEventPublisherPort,
+                customerRepository::findMergedInto);
     }
 
     @Bean
@@ -809,9 +810,60 @@ class CoreBeanConfig {
             com.cernecommerce.core.ports.out.estoque.CatalogoListaQuery catalogoListaQuery,
             ProductRepository productRepository, WarehouseRepository warehouseRepository,
             SupplierRepository supplierRepository, SystemConfigPort systemConfigPort,
-            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository) {
+            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository,
+            com.cernecommerce.core.ports.out.estoque.SinonimoBuscaRepository sinonimoBuscaRepository) {
         return new com.cernecommerce.core.service.CatalogoListaService(catalogoListaQuery, productRepository,
-                warehouseRepository, supplierRepository, systemConfigPort, horarioLojaRepository, Clock.systemUTC());
+                warehouseRepository, supplierRepository, systemConfigPort, horarioLojaRepository, Clock.systemUTC(),
+                sinonimoBuscaRepository);
+    }
+
+    /** Busca de produtos, fatia D (V235): sinônimos globais da loja. */
+    @Bean
+    com.cernecommerce.core.ports.in.SinonimosBuscaUseCase sinonimosBuscaUseCase(
+            com.cernecommerce.core.ports.out.estoque.SinonimoBuscaRepository sinonimoBuscaRepository) {
+        return new com.cernecommerce.core.service.SinonimosBuscaService(sinonimoBuscaRepository, Clock.systemUTC());
+    }
+
+    /** Busca de produtos, fatia C (V234): apelidos do produto, o "Também conhecido como". */
+    @Bean
+    com.cernecommerce.core.ports.in.ApelidosProdutoUseCase apelidosProdutoUseCase(
+            com.cernecommerce.core.ports.out.estoque.ProductAliasRepository productAliasRepository,
+            ProductRepository productRepository) {
+        return new com.cernecommerce.core.service.ApelidosProdutoService(productAliasRepository, productRepository);
+    }
+
+    /** Ficha rápida do produto (PROMPT_BACKEND_CRM_FICHAS, fatia D). */
+    @Bean
+    com.cernecommerce.core.ports.in.FichaProdutoUseCase fichaProdutoUseCase(
+            com.cernecommerce.core.ports.out.estoque.FichaProdutoQuery fichaProdutoQuery,
+            ProductRepository productRepository, WarehouseRepository warehouseRepository,
+            SystemConfigPort systemConfigPort,
+            com.cernecommerce.core.ports.out.loja.HorarioLojaRepository horarioLojaRepository,
+            com.cernecommerce.core.ports.in.CaixaUseCase caixaUseCase,
+            com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository,
+            com.cernecommerce.core.ports.in.ProdutoTesteUseCase produtoTesteUseCase) {
+        return new com.cernecommerce.core.service.FichaProdutoService(fichaProdutoQuery, productRepository,
+                warehouseRepository, systemConfigPort, horarioLojaRepository, caixaUseCase, stockBoxRepository,
+                produtoTesteUseCase, Clock.systemUTC());
+    }
+
+    /** Busca de produtos, fatia F (V237): cadastro e vendas em 30 dias de cada variação. */
+    @Bean
+    com.cernecommerce.core.ports.in.DadosVariacaoUseCase dadosVariacaoUseCase(
+            com.cernecommerce.core.ports.out.estoque.DadosVariacaoQuery dadosVariacaoQuery) {
+        return new com.cernecommerce.core.service.DadosVariacaoService(dadosVariacaoQuery,
+                java.time.Clock.systemUTC());
+    }
+
+    /** Busca de produtos, fatia E (V236): registro de buscas e relatório de termos sem resultado. */
+    @Bean
+    com.cernecommerce.core.ports.in.BuscaEventosUseCase buscaEventosUseCase(
+            com.cernecommerce.core.ports.out.estoque.EventoBuscaRepository eventoBuscaRepository,
+            com.cernecommerce.core.ports.out.estoque.SinonimoBuscaRepository sinonimoBuscaRepository,
+            com.cernecommerce.core.ports.out.estoque.BuscaAchaQuery buscaAchaQuery,
+            com.cernecommerce.core.ports.out.user.UserRepository userRepository) {
+        return new com.cernecommerce.core.service.BuscaEventosService(eventoBuscaRepository, sinonimoBuscaRepository,
+                buscaAchaQuery, userRepository, Clock.systemUTC());
     }
 
     /** V215 — horário de funcionamento da loja física. */
@@ -910,12 +962,16 @@ class CoreBeanConfig {
             com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository customerInsightsRepository,
             com.cernecommerce.core.ports.out.storage.CustomerNoteAttachmentStoragePort customerNoteAttachmentStoragePort,
             com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
+            com.cernecommerce.core.ports.out.crm.FichaClienteQuery fichaClienteQuery,
+            com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentoSalvoUseCase,
             SystemConfigPort systemConfigPort) {
         CrmService service = new CrmService(customerRepository, customerNoteRepository, stageTransitionRepository,
                 tagRepository, customerTagRepository, campaignAutomationRepository, campaignLogRepository, emailPort,
                 automationDispatchUseCase, whatsappIntegrationUseCase);
         service.setInsights(customerInsightsRepository);
         service.setClienteLista(clienteListaQuery, systemConfigPort);
+        service.setFichaCliente(fichaClienteQuery);
+        service.setSegmentosSalvos(segmentoSalvoUseCase);
         service.setNoteAttachmentStorage(customerNoteAttachmentStoragePort);
         return service;
     }
@@ -938,11 +994,39 @@ class CoreBeanConfig {
                 customerReceivableRepository, clienteAtencaoUseCase, Clock.systemUTC());
     }
 
+    /** V241 — mescla de clientes duplicados. */
+    @Bean
+    com.cernecommerce.core.ports.in.MesclaClientesUseCase mesclaClientesUseCase(
+            com.cernecommerce.core.ports.out.crm.MesclaClientesRepository mesclaClientesRepository,
+            CustomerRepository customerRepository, CustomerTagRepository customerTagRepository,
+            com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository customerInsightsRepository,
+            com.cernecommerce.core.ports.out.crm.ClienteAtencaoRepository clienteAtencaoRepository,
+            CashbackEntryRepository cashbackEntryRepository,
+            com.cernecommerce.core.ports.in.ReceivableUseCase receivableUseCase, ComandaRepository comandaRepository,
+            com.cernecommerce.core.ports.out.salao.SalaoAutoatendimentoRepository salaoAutoatendimentoRepository,
+            CentralPedidosConfigRepository centralPedidosConfigRepository) {
+        return new com.cernecommerce.core.service.MesclaClientesService(mesclaClientesRepository, customerRepository,
+                customerTagRepository, customerInsightsRepository, clienteAtencaoRepository, cashbackEntryRepository,
+                receivableUseCase, comandaRepository, salaoAutoatendimentoRepository, centralPedidosConfigRepository,
+                Clock.systemUTC());
+    }
+
     /** V183 — anexos de nota do CRM: disco local privado, servidos só pela API (podem ser documentos do cliente). */
     @Bean
     com.cernecommerce.core.ports.out.storage.CustomerNoteAttachmentStoragePort customerNoteAttachmentStoragePort(
             @Value("${crm.note-attachments.storage.dir:./data/crm-note-attachments}") String storageDir) {
         return new com.cernecommerce.adapter.out.storage.LocalCustomerNoteAttachmentStorageAdapter(Path.of(storageDir));
+    }
+
+    /** Segmentos salvos da base de clientes (V240). */
+    @Bean
+    com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentoSalvoUseCase(
+            com.cernecommerce.core.ports.out.crm.SegmentoSalvoRepository segmentoSalvoRepository,
+            CampaignAutomationRepository campaignAutomationRepository,
+            com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
+            SystemConfigPort systemConfigPort) {
+        return new com.cernecommerce.core.service.SegmentoSalvoService(segmentoSalvoRepository,
+                campaignAutomationRepository, clienteListaQuery, systemConfigPort, Clock.systemUTC());
     }
 
     @Bean
@@ -952,11 +1036,14 @@ class CoreBeanConfig {
             OrderRepository orderRepository, CampaignWebhookPort campaignWebhookPort, WhatsappPort whatsappPort,
             WhatsappIntegrationUseCase whatsappIntegrationUseCase,
             AutomationPlatformIntegrationUseCase automationPlatformIntegrationUseCase,
+            com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentoSalvoUseCase,
             com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
-        return new AutomationDispatchService(campaignAutomationRepository, campaignLogRepository, customerRepository,
+        AutomationDispatchService service = new AutomationDispatchService(campaignAutomationRepository, campaignLogRepository, customerRepository,
                 customerTagRepository, cashbackUseCase, orderRepository, campaignWebhookPort, whatsappPort,
                 whatsappIntegrationUseCase, automationPlatformIntegrationUseCase, new CampaignTemplateRenderer(),
                 clienteAtencaoUseCase);
+        service.setSegmentosSalvos(segmentoSalvoUseCase);
+        return service;
     }
 
     @Bean

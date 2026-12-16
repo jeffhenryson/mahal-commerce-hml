@@ -122,6 +122,10 @@ criptografia em repouso nem mascaramento na API ou no CSV. Não há registro de 
 exportação por titular. Sobre LGPD no backend como um todo, ver
 [`plataforma`](../plataforma/README.md#conformidade-lgpd).
 
+**Mescla de clientes (V241).** `POST /crm/customers/{id}/merge` passa tudo da origem para `{id}` e anonimiza a origem,
+que guarda `merged_into_id`. Toda tabela nova com id de cliente precisa entrar em `MesclaClientesJdbc` (`COLUNAS` ou
+`TRATADAS`); `MesclaClientesIT` falha se ficar de fora. Não tem volta.
+
 **Exclusão do perfil = anonimização (V206).** `DELETE /crm/customers/{id}` (`CRM_CUSTOMER_DELETE`,
 concedida só a `ROLE_ADMIN`) devolve `204` e não apaga a linha. É idempotente: chamar de novo num
 perfil já anonimizado também devolve `204`, sem efeito e sem novo evento de auditoria. Pedidos, comandas,

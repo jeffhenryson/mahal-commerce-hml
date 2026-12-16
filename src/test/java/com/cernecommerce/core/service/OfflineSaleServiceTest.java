@@ -118,6 +118,33 @@ class OfflineSaleServiceTest {
         verify(auditEvents).publish(argThat(e -> e.type() == AuditEvent.EventType.OFFLINE_SALES_SYNCED));
     }
 
+    /** V241 — o cadastro foi mesclado enquanto o terminal estava sem rede: a venda e a recusa vão para quem ficou. */
+    @Test
+    void sync_clienteMesclado_vaiParaQuemFicou() {
+        service = new OfflineSaleService(pdvUseCase, rejections, auditEvents,
+                id -> id.equals(2L) ? Optional.of(1L) : Optional.empty());
+        givenCaixaAberto();
+        givenSaveAssignsId();
+        when(rejections.findByClientSaleId(any())).thenReturn(Optional.empty());
+        when(pdvUseCase.registerSaleIdempotent(eq(1L), eq(1L), any(), any(), eq("caixa1"), anyBoolean(), any(),
+                eq("k-nova"), any(), any())).thenReturn(new SaleRegistration(pedido(10L), false));
+        when(pdvUseCase.registerSaleIdempotent(eq(1L), eq(1L), any(), any(), eq("caixa1"), anyBoolean(), any(),
+                eq("k-sem-estoque"), any(), any()))
+                .thenThrow(new InsufficientStockException("LM-AZUL-MACO", 1L, BigDecimal.ZERO, BigDecimal.ONE));
+        when(pdvUseCase.findOrderIdByClientSaleId("k-sem-estoque")).thenReturn(Optional.empty());
+
+        List<SyncResult> results = service.sync(1L, List.of(vendaPara(2L, "k-nova"), vendaPara(2L, "k-sem-estoque")),
+                "caixa1");
+
+        assertThat(results).extracting(SyncResult::status).containsExactly(SyncStatus.SYNCED, SyncStatus.REJECTED);
+        verify(rejections).save(argThat(r -> Long.valueOf(1L).equals(r.customerId())));
+    }
+
+    private static OfflineSaleCommand vendaPara(Long cliente, String chave) {
+        OfflineSaleCommand v = venda(chave, PaymentMethod.DINHEIRO);
+        return new OfflineSaleCommand(v.clientSaleId(), v.soldAt(), cliente, v.items(), v.payments());
+    }
+
     /** Venda que já foi recusada antes e chega de novo: devolve a mesma recusa, sem tentar de novo. */
     @Test
     void sync_vendaJaRecusada_devolveAMesmaRecusa() {

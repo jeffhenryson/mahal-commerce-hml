@@ -880,10 +880,27 @@ Query: page, size
 
 ```
 Query: page (default 0, >= 0), size (default 20, 1..100)
-       search — nome, SKU, categoria ou marca, sem caixa nem acento (EST-F029: "alfafa" traz a categoria Alfafa inteira)
+       search — até 100 caracteres (acima: 400 INVALID_FILTER). EST-F065: separado em palavras, sem caixa nem acento;
+                o produto entra se TODAS aparecem, em qualquer ordem, no documento de busca (nome, SKU, marca,
+                categoria, EAN, atributos, as variações — SKU, EAN e atributos, ativas ou não — e, desde a
+                fatia C, os apelidos). Na nota, o apelido conta como nome: vale o maior. Plural = singular
+                ("carvoes" acha Carvão), medida com e sem espaço ("50g" acha "50 g"). O termo inteiro igual ao SKU
+                ou EAN do produto ou de uma variação também acha. Com search, a resposta vem sempre pela lista do
+                catálogo no servidor (com os campos calculados).
+       incluirInativos — EST-F065: true inclui inativos e arquivados; se vier situacao, ela manda
+       sort=RELEVANCIA — EST-F065 (fatia B): nota DESC, vendas dos últimos 30 dias DESC, nome; ignora direction;
+                sem search vale NAME ASC
+       aproximada — EST-F065 (fatia B): false desliga o fallback. Sem resultado exato, a busca repete aceitando
+                word_similarity >= 0.4 nas palavras de 4+ letras, e a página vem com aproximada: true
+// Cada item com search traz busca: { nota (1–6), variacaoCasada: { sku, rotulo, estoque } | null, termosCasados }
+// Cada item traz aliases: string[] (fatia C; [] quando não tem)
+// Envelope (PageResultProductResponseDTO): content, page, size, totalElements, totalPages, aproximada,
+//   sinonimosAplicados: [{ termo, expandiuPara }] — fatia D: os sinônimos que expandiram alguma palavra
+// Sinônimos (fatia D): cada palavra (ou a raiz) com sinônimo casa também por cada expansão (ou a raiz dela), na
+//   busca, na nota 3 ("palavras no nome") e na variação casada; termosCasados traz a palavra digitada e a expansão
        archived — EST-F054: omitido/false exclui os arquivados; true devolve SÓ os arquivados (filtro Excluídos)
        type — SIMPLES, KIT ou USO_SALAO (EST-F055: item de uso do salão)
-// Response 200 → PageResult<ProductResponse> / 400 VALIDATION_ERROR
+// Response 200 → PageResult<ProductResponse> / 400 VALIDATION_ERROR ou INVALID_FILTER
 ```
 
 ---
@@ -939,6 +956,85 @@ Aceita SKU pai ou de variação. Reescreve o SKU numa única transação em **to
 
 ---
 
+### Sinônimos de busca — /estoque/busca/sinonimos (EST-F065, fatia D, V235)
+
+```
+GET    /estoque/busca/sinonimos        — qualquer usuário logado
+       → [{ id, termo, expandePara: string[], criadoEm, criadoPor }], ordenado pelo termo (normalizado)
+POST   /estoque/busca/sinonimos        — ESTOQUE_PRODUCT_MANAGE  { termo, expandePara: string[] } → 201 + Location
+PUT    /estoque/busca/sinonimos/{id}   — ESTOQUE_PRODUCT_MANAGE  { termo, expandePara }           → 200
+DELETE /estoque/busca/sinonimos/{id}   — ESTOQUE_PRODUCT_MANAGE                                    → 204
+// 400 SINONIMO_INVALIDO · 409 SINONIMO_DUPLICADO · 404 SINONIMO_NAO_ENCONTRADO
+```
+
+### GET /estoque/products/{sku}/resumo — Permissão: ESTOQUE_PRODUCT_READ (CRM fichas, fatia D1)
+
+```
+?warehouseCode= (padrão: o armazém padrão da loja; inexistente → 400 INVALID_FILTER)
+sku: produto (soma as variações), variação (só ela) ou sessão (SESS-*, ADIC-*); inexistente → 404
+→ { tipo: PRODUTO|KIT|SESSAO, sku, produtoSku, barcode, nome, rotulo, marca, categoria, imageUrl, images, description,
+    preco, precoOriginal, custo, margemPercent,          // custo e margem nulos sem ESTOQUE_COST_READ (V239)
+    status { ativo, arquivado, emTeste, promocao, superPromo }, visibilidade { pdv, salao, marketplace },
+    estoque { saldo, disponivel, unidade, caixas { fechadas, abertas [{ code, restantes, inicial }], avulsas } | null },
+    variantes [{ sku, rotulo, preco, saldo, ativo }], atributos [{ tipo, valor }],
+    giro { coberturaDias, ritmoSemanal, pontoReposicao, sugestaoCompra },   // 30 dias, sem os reembolsados
+    teste { diaAtual, prazoDias, percentVendido } | null, ultimaEntradaEm, ultimaVendaEm }
+Sessão: estoque nulo.
+```
+
+### GET /estoque/products/{sku}/vendas — Permissão: ESTOQUE_PRODUCT_READ (CRM fichas, fatia D2)
+
+```
+?de=&ate= (yyyy-MM-dd, inclusivos, dia comercial; padrão: últimos 30 dias; até 366) &clienteId= (só preenche `cliente`)
+→ { de, ate,
+    totais, anterior { unidades, faturamento, lucro, margemPercent, receitaSemCusto, pedidos },
+    serie { granularidade: DIA|SEMANA|MES, pontos [{ inicio, unidades, faturamento }] },
+    canais [{ canal, unidades, faturamento }], horarios [24 × { hora, unidades }],
+    topClientes [3 × { customerId, nome, unidades, total, ultimaCompraEm }], semCadastroPercent,
+    compradoJunto [5 × { sku, nome, imageUrl, tipo, pedidos, percentual }],
+    cliente { nome, vezes, unidades, ultimaCompraEm } | null }
+Sem ESTOQUE_COST_READ: lucro, margemPercent e receitaSemCusto nulos. Sem CRM_CUSTOMER_READ: topClientes vazio, cliente nulo.
+400 INVALID_FILTER (data ou janela); 404 SKU inexistente.
+```
+
+### GET /estoque/products/{sku}/movimentos — Permissão: ESTOQUE_PRODUCT_READ (CRM fichas, fatia D3)
+
+```
+?de=&ate= (yyyy-MM-dd, dia comercial; padrão: tudo) &tipo= (categoria, repetível) &clienteId= &destacarPedidoId=
+&warehouseCode= (padrão: todos) &page=0&size=20 (1 a 100)
+→ { content [{ …campos de GET /estoque/movements, categoria, orderId, orderNumber, customerId, customerName,
+      origemCaixas [{ code | null, unidades }] | null }], page, size, totalElements, totalPages,
+    destaque { page, indices } | null }
+categoria: ENTRADA, VENDA, AJUSTE, DEVOLUCAO, ABERTURA_CAIXA, CONTAGEM, TRANSFERENCIA, OUTRO.
+Sessão: linhas das vendas, id "venda-…", saldos nulos. Sem ESTOQUE_COST_READ: unitCost nulo. Sem CRM_CUSTOMER_READ:
+customerName nulo. 400 INVALID_FILTER (data, tipo, armazém); 404 SKU inexistente.
+```
+
+### Registro de buscas e termos sem resultado — /estoque/busca (EST-F065, fatia E, V236)
+
+```
+POST /estoque/busca/eventos — qualquer usuário logado (usuário vem do token)
+     { termo, tela, tipo, resultados?, sku? } → 204
+     tela: CATALOGO | PDV | SKU_SELECT | KIT | NFE | AJUSTE | CONTAGEM | PROMOCAO | ESSENCIAS
+     tipo: SEM_RESULTADO | APROXIMADA_CLICADA
+     // 204 também ao descartar: termo < 2 caracteres, cara de telefone/CPF (só dígitos, 10 ou 11, ignorando
+     // espaço . - / ( )), mais de 60 eventos no minuto do usuário. tela/tipo ausentes ou fora da lista → 400 INVALID_FILTER
+GET  /estoque/busca/sem-resultado?de=&ate=&tela=&limite= — ESTOQUE_PRODUCT_MANAGE
+     de/ate: datas no fuso da loja, inclusivas (padrão: últimos 30 dias); limite 1..500 (padrão 100)
+     → [{ termo, vezes, ultimaVez, telas, aproximadasClicadas, skusClicados, temSinonimo, achaHoje }]
+     // agrupado pelo termo normalizado, vezes DESC; termo = grafia mais recente; vezes conta os dois tipos
+```
+
+Retenção: `BuscaRetencaoJob` apaga os eventos com mais de 180 dias, todo dia (`busca.registro.retencao.cron`,
+padrão `0 15 4 * * *`).
+
+Num sentido só: `narga → narguile` faz "narga" (e "nargas") achar narguilé, não o contrário. `termo` é **uma
+palavra**, de 1 a 60 caracteres, guardada como digitada; `expandePara` tem de 1 a 10 itens de 1 a 60 caracteres,
+gravados normalizados (sem caixa nem acento), sem repetidos e nenhum igual ao termo. Uma expansão com espaço casa
+como frase. O PUT substitui termo e expansões.
+
+---
+
 ### PATCH /estoque/products/{sku} — Permissão: ESTOQUE_PRODUCT_MANAGE
 
 ```json
@@ -960,6 +1056,14 @@ nulo mantém e `"clearSessionTier": true` apaga (vence `sessionTierId`). Faixa i
 SESSION_TIER_NOT_FOUND`. A V159 migrou o antigo atributo "Faixa da sessão" para este campo (casando o
 nome sem acento e sem caixa) e removeu o atributo.
 
+**Apelidos (EST-F065, fatia C, V234).** `aliases: string[]` no POST e no PATCH; no PATCH, ausente ou
+`null` mantém a lista e, se vier, substitui (`[]` apaga todos). Cada apelido tem de 1 a 60 caracteres sem os
+espaços das pontas, até 20 por produto; repetidos (sem caixa nem acento) viram um só, valendo a primeira
+grafia; o igual ao nome do produto é descartado. Fora disso: `400 ALIAS_INVALIDO`, com a mensagem dizendo qual,
+e nada é gravado (nem o resto do POST/PATCH). Dois produtos podem ter o mesmo apelido. `ProductResponse.aliases`
+vem na lista, no detalhe, no POST e no PATCH. Os apelidos entram no documento de busca (trigger de
+`product_alias`) e contam como nome na nota.
+
 **Item do salão (EST-F055).** `"type": "USO_SALAO"` (no POST e no PATCH) marca item de uso interno do
 salão: tem estoque, mas não é vendido. `visibleInPos`, `visibleInMarketplace`, `availableForTable` e
 `kitComponentEligible` ficam sempre `false`. Venda (PDV, mesa, app, troca, offline) → `422
@@ -969,6 +1073,10 @@ PRODUCT_TYPE_CHANGE_INVALID`; componente de kit virando `USO_SALAO` → `409 PRO
 
 **Variação (EST-F056/EST-F059).** `PATCH /estoque/products/{sku}/variants/{variantSku}` aceita
 `imageUrl` (foto própria; `""` apaga e volta a valer a capa) e `barcode: ""` (apaga o código).
+
+**Variação, campos de leitura (EST-F065, fatia F, V237).** Cada item de `variants` traz `createdAt` (cadastro;
+estimado para as anteriores à V237, empate pelo `id`) e `vendidos30d` (unidades nos últimos 30 dias, nos status de
+venda da lista do catálogo; 0 sem venda), na lista, no detalhe e nas respostas de escrita do produto.
 
 ---
 
@@ -3369,6 +3477,10 @@ posiciona o pedido na Central, porque o `status` só diz se foi pago), `accepted
 Cada linha traz `operatorName` (PED-F003): o usuário que operava o caixa do pedido (`null` sem
 caixa, como pedido do app ainda não pago). Também vem em `GET /orders/{id}`.
 
+`produto` (CRM fichas, fatia B): de 2 a 80 caracteres; acha o pedido com algum item que casa, sem acento e sem
+caixa, no nome do item, no SKU, no nome atual do produto (ou do pai da variação) ou no nome da faixa da sessão. Fora
+do tamanho, `400 INVALID_FILTER`.
+
 ### GET /orders/{id} — Permissão: ORDER_READ ou ONLINE_ORDER_READ
 
 > PED-F004 — cada item traz `refundedQuantity` (unidades já estornadas; o próximo estorno aceita até
@@ -3770,6 +3882,7 @@ em dias da loja (America/Sao_Paulo), faixas inclusivas.
 | `cadastradoDe`, `cadastradoAte`, `cidade`, `semTagId`, `vip`, `semTelefone`, `semEmail`, `semCpf` | Cadastro. `cidade` sem acento e sem caixa |
 | `deOlho` | Qualquer marcação ativa. Ignorado sem permissão de ver a atenção |
 | `possiveisDuplicados` | `true`: só quem tem par na base, com os do mesmo grupo juntos |
+| `segmentoSalvoId` | Só os clientes do segmento salvo (V240), por E com os demais. Não existe: 400. Vale também no export |
 
 `sort`: `nome`, `email`, `cadastradoEm` (padrão), `estagio`, `ultimaCompraEm`, `pedidosCount`, `ltv`, `ticketMedio`,
 `openBalance`, `overdueBalance`, `cashback`, `cashbackExpiraEm`, `frequenciaDias`, `cidade`, `aniversario`. Nulos no fim
@@ -3778,6 +3891,153 @@ nos dois sentidos; o id desempata. Ordem por fiado ou cashback sem a permissão 
 Cada item traz, além dos campos de sempre: `canalPreferido`, `frequenciaDias`; `creditLimit`, `openBalance` e
 `overdueBalance` (nulos sem `RECEIVABLE_READ`); `cashbackExpiraEm` e `cashbackExpiraValor` (nulos sem `CASHBACK_READ`);
 `duplicado: { grupo, motivos }` só com `possiveisDuplicados=true`. `ltv` e `ticketMedio` descontam o reembolso parcial.
+
+---
+
+### /crm/segmentos-salvos (V240)
+
+```
+GET    /crm/segmentos-salvos        CRM_CUSTOMER_READ   → [{ id, nome, descricao, criterios, totalClientes, atualizadoEm }]
+POST   /crm/segmentos-salvos        CRM_SEGMENT_MANAGE  → 201
+PUT    /crm/segmentos-salvos/{id}   CRM_SEGMENT_MANAGE  → 200 (troca tudo)
+DELETE /crm/segmentos-salvos/{id}   CRM_SEGMENT_MANAGE  → 204
+Body: { "nome": "Sumidos", "descricao": "…", "criterios": { "semComprarDias": 60, "canal": ["BALCAO"] } }
+// 400 INVALID_FILTER / 404 SEGMENT_NOT_FOUND / 409 SEGMENT_NAME_TAKEN / 409 SEGMENT_IN_USE
+```
+
+`criterios`: os parâmetros de `GET /crm/customers`, menos página, ordem e `segmentoSalvoId`; ao menos um filtro. Na
+resposta os valores vêm em texto, e os que aceitam vários, em lista. `totalClientes` é contado na hora e ignora critério
+que o usuário não pode ver.
+
+---
+
+### /crm/customers/{id}/merge (V241) — Permissão: CRM_CUSTOMER_MERGE
+
+```
+GET  /crm/customers/{id}/merge-preview?origemId=   → 200 { destino, origem, conflitos, bloqueios, fiadoAcimaDoLimite }
+POST /crm/customers/{id}/merge                     → 200 { customerId, origemId, movidos: { "sales_order": 12 } }
+Body: { "origemId": 8, "campos": { "nome": "ORIGEM" }, "motivo": "cadastro repetido" }
+// 400 MERGE_INVALID_FIELD / 404 CUSTOMER_NOT_FOUND
+// 409 MERGE_SAME_CUSTOMER / MERGE_CPF_CONFLICT / MERGE_APP_ACCOUNT / MERGE_OPEN_COMANDA
+```
+
+`{id}` é quem fica. **Não tem volta.** Tudo o que era da origem passa para ele numa transação: fiado e cashback somam
+sem lançamento novo, tags não repetem, o limite de crédito é o do destino e, com atenção nos dois, fica o nível mais alto.
+A origem fica anonimizada, e `GET /crm/customers/{origem}` responde 404 `CUSTOMER_NOT_FOUND` com `mergedInto`.
+
+`campos`: `nome`, `contato`, `email`, `cpf`, `origem`, `dataNascimento`, `cidade`, `avatarUrl` → `DESTINO` (padrão) ou
+`ORIGEM`. Lado escolhido sem o dado: entra o do outro. Na prévia, `conflitos` lista só o que os dois têm diferente e os
+bloqueios vêm com 200. Fiado, cashback e atenção são nulos sem a permissão de cada um.
+
+---
+
+### GET /crm/customers/{id}/resumo — Permissão: CRM_CUSTOMER_READ
+
+```json
+{
+  "ltv": 1234.50, "pedidos": 34, "ticketMedio": 36.31, "ultimaCompraEm": "2026-11-27T21:10:00Z", "frequenciaDias": 9,
+  "fiado": { "aberto": 42.57, "vencido": 14.35, "vencidoDesde": "2026-12-01" },
+  "cashback": { "disponivel": 32.61, "pendente": 1.50, "expiraValor": 5.00, "expiraEm": "2026-12-20" },
+  "comprasPorMes": [{ "mes": "2026-01", "total": 120.00, "pedidos": 4 }],
+  "topProdutos": [{ "sku": "X", "nome": "…", "imageUrl": null, "tipo": "PRODUTO", "quantidade": 7, "total": 210.00,
+                    "ultimaCompraEm": "…" }],
+  "topCategorias": [{ "id": 1, "nome": "Essências", "quantidade": 12, "total": 300.00 }],
+  "topMarcas": [],
+  "canais": [{ "canal": "BALCAO", "pedidos": 20, "total": 700.00 }],
+  "diaSemana": { "dia": 5, "pedidos": 12 },
+  "faixaHoraria": { "inicio": 19, "fim": 22, "pedidos": 18 },
+  "contadores": { "pedidos": 34, "marcadosAbertos": 2, "notas": 1 }
+}
+// 404 CUSTOMER_NOT_FOUND → não existe ou foi excluído
+```
+
+**CRM fichas, fatia B.** LTV, pedidos, ticket, última compra, frequência, fiado aberto/vencido e cashback
+disponível/vencimento saem da mesma consulta de `GET /crm/customers`, então batem com a lista.
+- `comprasPorMes`: sempre 12, do mais antigo ao mês atual, no fuso da loja, com os zerados.
+- Tops: até 5, por total e, no empate, por quantidade. Quantidade e total já sem a parte devolvida. Variação conta
+  na categoria e na marca do pai. `tipo` `SESSAO` para sessão (`SESS-*`, nome "Sessão de narguilé · faixa") e
+  adicional (`ADIC-*`); o resto é `PRODUTO`.
+- `canais`: por número de pedidos.
+- `diaSemana` (1 = segunda … 7 = domingo; empate: o mais recente) e `faixaHoraria` (janela de 3 horas com mais
+  pedidos; `fim` exclusivo e pode atravessar a meia-noite, como 23 → 2) são nulos com menos de 3 pedidos.
+- `cashback.pendente`: ganho ainda na carência, sem o anulado.
+- Sem `RECEIVABLE_READ`: `fiado` e `contadores.marcadosAbertos` nulos. Sem `CASHBACK_READ`: `cashback` nulo. Status 200.
+
+---
+
+### GET /crm/customers/{id}/timeline — Permissão: CRM_CUSTOMER_READ
+
+```
+Query: tipo (repetível; PEDIDO, FIADO_PAGAMENTO, CASHBACK, NOTA, ATENCAO, MENSAGEM; sem ele, todos), cursor, size (1–50, padrão 20)
+// Response 200 → { "itens": [{ "id": "PEDIDO:500", "tipo": "PEDIDO", "em": "…", "titulo": "Pedido 000001000 · balcão",
+//                  "valor": 36.31, "orderId": 500, "orderNumber": "000001000", "autor": null }], "proximoCursor": "…" }
+// 400 INVALID_FILTER → tipo ou cursor inválido; 404 CUSTOMER_NOT_FOUND
+```
+
+Do mais recente ao mais antigo; `proximoCursor` nulo na última página. `id` é opaco e único na linha do tempo.
+- `PEDIDO`: pedidos pagos, com o líquido do CRM; `autor` nulo (o pedido não guarda o operador).
+- `FIADO_PAGAMENTO`: um por pagamento de marcados, com o total e quem recebeu.
+- `CASHBACK`: agrupado por pedido e tipo de lançamento ("Ganhou cashback no pedido X (2 itens)"); `valor` com sinal.
+- `NOTA`: o texto (cortado em 140) e o autor.
+- `ATENCAO`: a marcação e a remoção são dois eventos. A descrição e o motivo da remoção só para
+  `CRM_CUSTOMER_ATENCAO_MANAGE`.
+- `MENSAGEM`: envios de automação que deram certo, com o nome da automação.
+
+Tipo sem permissão some sem erro: `FIADO_PAGAMENTO` pede `RECEIVABLE_READ`, `CASHBACK` pede `CASHBACK_READ`, `ATENCAO`
+pede `CRM_CUSTOMER_ATENCAO_READ` ou `_MANAGE`.
+
+---
+
+### GET /crm/customers/{id}/cashback/por-pedido — Permissão: CRM_CUSTOMER_READ
+
+```
+Query: tipo (repetível ou com vírgula; EARNED, REDEEMED, REVERSED, EXPIRED, REDEMPTION_REVERSED; sem ele, todos),
+       page (padrão 0), size (1–100, padrão 20)
+// Response 200 → PageResult de
+{
+  "chave": "3943:EARNED", "tipo": "EARNED", "orderId": 3943, "orderNumber": "000003943",
+  "em": "…", "total": 1.50, "disponivelEm": "…", "expiraEm": "…", "motivo": null, "revogavel": true,
+  "itens": [{ "entryId": 1, "orderItemId": 9, "sku": "SESS-1", "nome": "Sessão Tradicional", "quantidade": 1,
+              "valor": 0.75, "anulado": false }]
+}
+// 400 INVALID_FILTER → tipo inválido; 404 CUSTOMER_NOT_FOUND (inclusive cliente excluído)
+```
+
+Fatia C das fichas. Uma linha por pedido e tipo; lançamento sem pedido fica em linha própria (`chave` `E{id}:TIPO`). Do
+mais recente ao mais antigo. `total` tem sinal; o do `EARNED` é o ganho original, mesmo já estornado, e o estorno vem
+na linha `REVERSED` do mesmo pedido, com o `motivo` escrito na revogação. `em`, `disponivelEm` e `expiraEm` são os
+menores do grupo. `anulado`: o ganho tem estorno ou expiração. `revogavel`: `EARNED` com algum item não anulado. Sem
+`CASHBACK_READ`, página vazia com 200.
+
+---
+
+### POST /crm/customers/{id}/cashback/por-pedido/{orderId}/revoke — Permissão: CASHBACK_ADJUST
+
+```json
+{ "motivo": "Venda cancelada no caixa" }   // obrigatório, 3 a 200 caracteres
+// Response 200 → { "total": 1.50, "saldo": 4.00 }   (total revogado; saldo disponível depois)
+// 400 motivo ausente ou fora do tamanho; 404 CUSTOMER_NOT_FOUND
+// 409 CASHBACK_ENTRY_NOT_REVOCABLE → o pedido não tem ganho vivo desse cliente
+```
+
+Tudo ou nada: um `REVERSED` para cada ganho do pedido ainda não anulado, com o motivo em `revokeReason` (V232).
+Estorna o valor cheio, mesmo a parte já resgatada, como a revogação por item. Auditado (`CASHBACK_ORDER_REVOKED`).
+A revogação de um ganho só (`POST /crm/customers/{id}/cashback/{entryId}/revoke`) passou a aceitar o mesmo body,
+com o `motivo` opcional.
+
+---
+
+### GET /crm/customers/{id}/cashback/por-mes — Permissão: CRM_CUSTOMER_READ
+
+```
+Query: meses (1–36, padrão 12)
+// Response 200 → [{ "mes": "2026-01", "ganho": 5.00, "usado": 2.00, "expirado": 0.50 }, …]
+// 400 INVALID_FILTER → meses fora da faixa; 404 CUSTOMER_NOT_FOUND
+```
+
+Sempre `meses` linhas, do mês mais antigo ao atual, no fuso da loja. `ganho`: ganhos lançados no mês. `usado`:
+resgatado menos o resgate devolvido no mês (pode sair negativo num mês só com devolução). `expirado`: o que venceu.
+O estorno de ganho (`REVERSED`) não entra. Sem `CASHBACK_READ`, lista vazia com 200.
 
 ---
 
@@ -4000,7 +4260,8 @@ Cada transição é registrada com autor (username autenticado, nunca informado 
 {
   "nome": "Boas-vindas",               // obrigatório, máx. 100 chars
   "gatilho": "MANUAL",                  // obrigatório — MANUAL | ENTRADA_ESTAGIO (só MANUAL dispara nesta versão)
-  "segmentoAlvo": "NOVO_LEAD",          // obrigatório — um CustomerStage (Kanban), não o segmento RFM
+  "segmentoAlvo": "NOVO_LEAD",          // um CustomerStage (Kanban), não o segmento RFM; em MANUAL, este ou segmentoSalvoId
+  "segmentoSalvoId": null,              // segmento salvo (V240): MANUAL ou EVENTO, nunca junto com segmentoAlvo
   "canal": "EMAIL",                     // obrigatório — WHATSAPP | EMAIL | AMBOS
   "template": "Ola {nome}, seu saldo e {saldo}"  // obrigatório, máx. 2000 chars — placeholders não são interpolados nesta versão
 }
@@ -4400,9 +4661,13 @@ Query params: page (default 0), size (default 20, máx 100)
 {
   "available": "0.00",     // SUM(amount) das entradas já liberadas (available_at <= now())
   "pending": "3.00",       // ganhos EARNED ainda em carência
-  "expiringSoon": "0.00"   // disponível que vence nos próximos 30 dias
+  "expiringSoon": "0.00",  // disponível que vence nos próximos 30 dias
+  "nextExpiryAt": "2027-01-10T02:59:59Z", // fatia C das fichas: vencimento mais próximo do que ainda pode vencer
+  "nextExpiryAmount": 1.50                // a sobra que vence no mesmo dia da loja; os dois nulos se nada vence
 }
 ```
+`nextExpiryAt`/`nextExpiryAmount` seguem a regra do `cashbackExpiraEm`/`cashbackExpiraValor` da lista de clientes:
+ganho liberado, não anulado, só a parte ainda não resgatada.
 
 ---
 

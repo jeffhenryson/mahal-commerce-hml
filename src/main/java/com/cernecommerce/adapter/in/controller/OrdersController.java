@@ -143,11 +143,27 @@ public class OrdersController {
         return content;
     }
 
+    /** Vazio = sem filtro; fora de 2 a 80 caracteres, 400 INVALID_FILTER. */
+    static String produto(String produto) {
+        if (produto == null || produto.isBlank()) {
+            return null;
+        }
+        String termo = produto.trim();
+        if (termo.length() < OrderFilter.PRODUTO_MIN || termo.length() > OrderFilter.PRODUTO_MAX) {
+            throw new com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException("produto",
+                    "use de " + OrderFilter.PRODUTO_MIN + " a " + OrderFilter.PRODUTO_MAX + " caracteres");
+        }
+        return termo;
+    }
+
     @Operation(summary = "Lista pedidos com filtros, do mais recente para o mais antigo",
             description = "Todo filtro é opcional. O período incide sobre a data de criação. PDV-F026: "
                     + "sessionId (caixa), comandaId (mesa) e orderNumber (exato); cada linha traz "
                     + "paymentMethods, os métodos CAPTURED do pedido. ECM-F012: com só ONLINE_ORDER_READ, "
-                    + "channel é obrigatório e só MARKETPLACE ou MESA (403 no resto).")
+                    + "channel é obrigatório e só MARKETPLACE ou MESA (403 no resto). CRM fichas (fatia B): "
+                    + "`produto` (2 a 80 caracteres) acha o pedido com algum item que casa, sem acento, no nome do "
+                    + "item, no SKU, no nome atual do produto ou no nome da faixa da sessão; fora do tamanho, 400 "
+                    + "INVALID_FILTER.")
     @GetMapping
     @PreAuthorize("hasAnyAuthority('ORDER_READ','ONLINE_ORDER_READ')")
     public ResponseEntity<PageResult<OrderAdminResponseDTO>> listOrders(
@@ -159,6 +175,7 @@ public class OrdersController {
             @RequestParam(required = false) Long sessionId,
             @RequestParam(required = false) Long comandaId,
             @RequestParam(required = false) String orderNumber,
+            @RequestParam(required = false) String produto,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             Authentication authentication) {
@@ -167,7 +184,8 @@ public class OrdersController {
             throw new AccessDeniedException("Com ONLINE_ORDER_READ, filtre channel por MARKETPLACE ou MESA");
         }
         PageResult<OrderAdminResponseDTO> result = orderConverter.toAdminResponse(orderUseCase.listOrders(
-                new OrderFilter(channel, status, customerId, from, to, sessionId, comandaId, orderNumber), page, size));
+                new OrderFilter(channel, status, customerId, from, to, sessionId, comandaId, orderNumber,
+                        produto(produto)), page, size));
         enrichCustomerNames(result.content());
         enrichPaymentMethods(result.content());
         enrichOperatorNames(result.content());

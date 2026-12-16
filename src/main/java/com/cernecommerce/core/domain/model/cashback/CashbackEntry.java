@@ -34,13 +34,23 @@ import java.time.Instant;
  *        eles mora em {@link CashbackRedemptionAllocation}.
  * @param reason motivo de um lançamento fora do fluxo normal do programa (V206); {@code null} no
  *        fluxo normal. Hoje só {@link #REASON_CUSTOMER_DELETED}.
+ * @param revokeReason V232 — texto livre que o admin escreveu ao revogar o ganho; {@code null} fora da
+ *        revogação manual. Não se mistura com {@code reason}, que só guarda códigos do sistema.
  */
 public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderItemId,
         CashbackEntryType type, BigDecimal amount, Instant availableAt, Instant expiresAt,
-        Long reversesEntryId, Instant createdAt, String reason) {
+        Long reversesEntryId, Instant createdAt, String reason, String revokeReason) {
 
     /** V206 — o saldo foi zerado porque o perfil do cliente foi excluído (anonimização LGPD). */
     public static final String REASON_CUSTOMER_DELETED = "CUSTOMER_DELETED";
+
+    /** Lançamento com o motivo de sistema (V206) e sem motivo de revogação. */
+    public CashbackEntry(Long id, Long customerId, Long orderId, Long orderItemId,
+            CashbackEntryType type, BigDecimal amount, Instant availableAt, Instant expiresAt,
+            Long reversesEntryId, Instant createdAt, String reason) {
+        this(id, customerId, orderId, orderItemId, type, amount, availableAt, expiresAt, reversesEntryId,
+                createdAt, reason, null);
+    }
 
     /** Lançamento do fluxo normal, sem motivo. */
     public CashbackEntry(Long id, Long customerId, Long orderId, Long orderItemId,
@@ -175,7 +185,13 @@ public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderIt
     /** Cópia com o motivo do lançamento (V206). */
     public CashbackEntry withReason(String novoMotivo) {
         return new CashbackEntry(id, customerId, orderId, orderItemId, type, amount, availableAt, expiresAt,
-                reversesEntryId, createdAt, novoMotivo);
+                reversesEntryId, createdAt, novoMotivo, revokeReason);
+    }
+
+    /** Cópia com o motivo da revogação manual (V232). */
+    public CashbackEntry withRevokeReason(String motivo) {
+        return new CashbackEntry(id, customerId, orderId, orderItemId, type, amount, availableAt, expiresAt,
+                reversesEntryId, createdAt, reason, motivo);
     }
 
     /** Indica se este lançamento já conta para o saldo disponível no instante informado. */

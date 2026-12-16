@@ -78,6 +78,13 @@ public class ProductRequest {
     private List<@Size(max = 2048) String> images;
 
     /**
+     * Apelidos, o "Também conhecido como" (busca de produtos, fatia C). Se vier, substitui a lista. Ausente ou nulo: o produto nasce sem apelidos.
+     * Regras: de 1 a 60 caracteres sem os espaços das pontas, até 20, repetidos (normalizados) viram um, igual ao
+     * nome do produto é descartado. Fora disso: 400 {@code ALIAS_INVALIDO}.
+     */
+    private List<String> aliases;
+
+    /**
      * Atributos descritivos do próprio produto, opcional. Distintos dos que vão dentro de
      * {@code variants}: aqueles fazem parte do que identifica cada variação da grade, estes só
      * descrevem o item — existem para o produto <b>sem</b> grade, que não tinha onde carregar

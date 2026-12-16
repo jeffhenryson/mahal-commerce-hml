@@ -357,4 +357,46 @@ class AutomationDispatchServiceTest {
         assertThat(service.dispatchManual(automation)).hasSize(1).allSatisfy(
                 entry -> assertThat(entry.customerId()).isEqualTo(11L));
     }
+
+    private static CampaignAutomation comSegmento(CampaignTrigger gatilho, AutomationEvent evento) {
+        return new CampaignAutomation(1L, "Promo", gatilho, evento, null, CampaignChannel.WHATSAPP, "Oi", true,
+                Instant.now(), webhook("https://n8n.x.com/hook"), List.of(), 7L);
+    }
+
+    @Test
+    void segmentoSalvo_eOPublicoDoManual_semOsDeOlho() {
+        com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentos =
+                mock(com.cernecommerce.core.ports.in.SegmentoSalvoUseCase.class);
+        service.setSegmentosSalvos(segmentos);
+        Customer joao = Customer.of(11L, "João", "(85) 99999-0000", null, null, null, Instant.now(),
+                CustomerStage.NOVO_LEAD);
+        when(segmentos.clientes(eq(7L), any())).thenReturn(Optional.of(List.of(10L, 11L)));
+        when(customerRepository.findByIds(List.of(10L, 11L))).thenReturn(List.of(MARIA, joao));
+        when(clienteAtencao.foraDeCampanhas()).thenReturn(java.util.Set.of(10L));
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+
+        assertThat(service.dispatchManual(comSegmento(CampaignTrigger.MANUAL, null))).hasSize(1).allSatisfy(
+                entry -> assertThat(entry.customerId()).isEqualTo(11L));
+        verify(customerRepository, never()).findByEstagio(any());
+    }
+
+    @Test
+    void segmentoSalvo_filtraOEvento() {
+        com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentos =
+                mock(com.cernecommerce.core.ports.in.SegmentoSalvoUseCase.class);
+        service.setSegmentosSalvos(segmentos);
+        when(automationRepository.findActiveByEvent(AutomationEvent.CLIENTE_CRIADO))
+                .thenReturn(List.of(comSegmento(CampaignTrigger.EVENTO, AutomationEvent.CLIENTE_CRIADO)));
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+        AutomationOccurrence criado = AutomationOccurrence.event(AutomationEvent.CLIENTE_CRIADO, 10L, null,
+                "CLIENTE:10", null);
+
+        when(segmentos.contem(7L, 10L)).thenReturn(false);
+        service.dispatch(criado);
+        verify(webhookPort, never()).send(any(), any(), any());
+
+        when(segmentos.contem(7L, 10L)).thenReturn(true);
+        service.dispatch(criado);
+        verify(webhookPort).send(any(), any(), any());
+    }
 }

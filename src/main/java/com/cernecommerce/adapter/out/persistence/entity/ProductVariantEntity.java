@@ -85,4 +85,9 @@ public class ProductVariantEntity {
     // PDV-F062 — promo de essência (V207). Nulo herda do produto pai.
     @Column(name = "session_promo_essencia")
     private Boolean sessionPromoEssencia;
+
+    // V237 — cadastro, preenchido pelo DEFAULT do banco. Só leitura pelo mesmo motivo de boxControlled.
+    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+    @org.hibernate.annotations.ColumnDefault("CURRENT_TIMESTAMP")
+    private java.time.Instant createdAt;
 }

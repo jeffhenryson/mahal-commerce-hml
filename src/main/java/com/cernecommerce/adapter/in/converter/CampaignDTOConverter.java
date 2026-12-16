@@ -16,6 +16,7 @@ public class CampaignDTOConverter {
         dto.setNome(automation.nome());
         dto.setGatilho(automation.gatilho());
         dto.setSegmentoAlvo(automation.segmentoAlvo());
+        dto.setSegmentoSalvoId(automation.segmentoSalvoId());
         dto.setCanal(automation.canal());
         dto.setTemplate(automation.template());
         dto.setAtiva(automation.ativa());

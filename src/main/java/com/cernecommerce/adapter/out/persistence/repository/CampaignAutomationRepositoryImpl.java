@@ -82,6 +82,7 @@ public class CampaignAutomationRepositoryImpl implements CampaignAutomationRepos
         entity.setGatilho(automation.gatilho());
         entity.setEvento(automation.evento());
         entity.setSegmentoAlvo(automation.segmentoAlvo());
+        entity.setSegmentoSalvoId(automation.segmentoSalvoId());
         entity.setCanal(automation.canal());
         entity.setTemplate(automation.template());
         entity.setAtiva(automation.ativa());
@@ -110,7 +111,8 @@ public class CampaignAutomationRepositoryImpl implements CampaignAutomationRepos
                 e.getWhatsappTemplate(), e.getWhatsappIdioma(), e.getAuthTipo(), e.getAuthHeaderNome(),
                 e.getAuthLast4(), decryptHeaders(e.getId(), e.getWebhookHeaders()));
         return new CampaignAutomation(e.getId(), e.getNome(), e.getGatilho(), e.getEvento(), e.getSegmentoAlvo(),
-                e.getCanal(), e.getTemplate(), e.isAtiva(), e.getCriadoEm(), entrega, parseMetadata(e.getMetadados()));
+                e.getCanal(), e.getTemplate(), e.isAtiva(), e.getCriadoEm(), entrega, parseMetadata(e.getMetadados()),
+                e.getSegmentoSalvoId());
     }
 
     private String encryptHeaders(Map<String, String> headers) {

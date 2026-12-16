@@ -173,7 +173,8 @@ public class ClienteAtencaoService implements ClienteAtencaoUseCase {
     /** O perfil excluído (anonimizado) não volta a ser marcado: conta como inexistente, como na ficha. */
     private void requireCustomer(Long customerId) {
         customerRepository.findById(customerId).filter(c -> !c.isAnonymized())
-                .orElseThrow(() -> new CustomerNotFoundException(customerId));
+                .orElseThrow(() -> new CustomerNotFoundException(customerId,
+                        customerRepository.findMergedInto(customerId).orElse(null)));
     }
 
     private LocalDate hoje() {

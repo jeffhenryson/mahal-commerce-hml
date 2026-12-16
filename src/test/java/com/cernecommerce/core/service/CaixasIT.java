@@ -50,6 +50,8 @@ class CaixasIT {
     @Autowired CaixaUseCase caixas;
     @Autowired ProductJpaRepository productJpaRepository;
     @Autowired WarehouseJpaRepository warehouseJpaRepository;
+    @Autowired com.cernecommerce.core.ports.out.estoque.StockBoxRepository stockBoxRepository;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @PersistenceContext EntityManager em;
 
     private String sku;
@@ -135,6 +137,61 @@ class CaixasIT {
 
         assertThat(caixas.listar(sku, wh, Set.of(StockBoxStatus.ABERTA))).isEmpty();
         assertThat(caixas.resumos(List.of(sku), wh).get(sku).loose()).isEqualByComparingTo("1");
+    }
+
+    private List<com.cernecommerce.core.domain.model.estoque.caixa.OrigemCaixa> origemDaUltimaSaida() {
+        em.flush();
+        Long id = jdbc.queryForObject("SELECT MAX(id) FROM stock_movement WHERE sku = ? AND type = 'SAIDA'",
+                Long.class, sku);
+        return stockBoxRepository.origensPorMovimento(List.of(id)).get(id);
+    }
+
+    /** V238, teste 7 do PROMPT_BACKEND_CRM_FICHAS: avulsas, caixa aberta e caixa fechada dão três linhas. */
+    @Test
+    void saidaQueAtravessaTudo_gravaDeQueCaixaSaiuCadaUnidade() {
+        EstoqueUseCase.EntradaComCaixas e = entrada3Caixas();
+        String primeira = e.boxesCreated().get(0).code();
+        String segunda = e.boxesCreated().get(1).code();
+        estoque.adjustStock(sku, wh, MovementType.SAIDA, new BigDecimal("10"), "Venda", "ana");
+        assertThat(origemDaUltimaSaida()).singleElement().satisfies(o -> {
+            assertThat(o.code()).isEqualTo(primeira);
+            assertThat(o.unidades()).isEqualByComparingTo("10");
+        });
+        estoque.adjustStock(sku, wh, MovementType.ENTRADA, new BigDecimal("3"), "Devolução", "ana");
+
+        estoque.adjustStock(sku, wh, MovementType.SAIDA, new BigDecimal("9"), "Venda", "ana");
+
+        var origem = origemDaUltimaSaida();
+        assertThat(origem).extracting(o -> o.code()).containsExactly(null, primeira, segunda);
+        assertThat(origem).extracting(o -> o.unidades().intValueExact()).containsExactly(3, 2, 4);
+    }
+
+    @Test
+    void skuSemCaixas_naoGravaOrigem() {
+        estoque.adjustStock(sku, wh, MovementType.ENTRADA, new BigDecimal("5"), "Compra", "ana");
+        estoque.adjustStock(sku, wh, MovementType.SAIDA, BigDecimal.ONE, "Venda", "ana");
+        assertThat(origemDaUltimaSaida()).isNull();
+    }
+
+    /** A venda do app não passa por adjustStock: antes da V238 baixava o saldo e deixava a caixa cheia. */
+    @Test
+    void reservaConsumida_tiraDaCaixa_eGravaAOrigem() {
+        String primeira = entrada3Caixas().boxesCreated().get(0).code();
+        var reserva = estoque.reserveStock(sku, wh, new BigDecimal("2"), "ORDER:1", null, "app");
+        assertThat(caixas.listar(sku, wh, Set.of(StockBoxStatus.ABERTA))).isEmpty();
+
+        estoque.consumeReservation(reserva.id(), "app");
+
+        assertThat(caixas.listar(sku, wh, Set.of(StockBoxStatus.ABERTA))).singleElement().satisfies(v -> {
+            assertThat(v.caixa().code()).isEqualTo(primeira);
+            assertThat(v.caixa().remainingUnits()).isEqualTo(10);
+            assertThat(v.caixa().openReason()).isEqualTo(BoxOpenReason.VENDA);
+        });
+        assertThat(caixas.resumos(List.of(sku), wh).get(sku).loose()).isEqualByComparingTo("0");
+        assertThat(origemDaUltimaSaida()).singleElement().satisfies(o -> {
+            assertThat(o.code()).isEqualTo(primeira);
+            assertThat(o.unidades()).isEqualByComparingTo("2");
+        });
     }
 
     @Test

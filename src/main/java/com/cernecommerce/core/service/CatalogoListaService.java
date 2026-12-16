@@ -6,6 +6,8 @@ import com.cernecommerce.core.domain.model.SortDirection;
 import com.cernecommerce.core.domain.model.config.SystemConfig;
 import com.cernecommerce.core.domain.model.estoque.CatalogoConsulta;
 import com.cernecommerce.core.domain.model.estoque.CatalogoItem;
+import com.cernecommerce.core.domain.model.estoque.CatalogoPagina;
+import com.cernecommerce.core.domain.model.estoque.busca.CasamentoDaBusca;
 import com.cernecommerce.core.domain.model.estoque.CatalogoMetricas;
 import com.cernecommerce.core.domain.model.estoque.Product;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
@@ -52,10 +54,21 @@ public class CatalogoListaService implements CatalogoListaUseCase {
     private final SystemConfigPort systemConfig;
     private final HorarioLojaRepository horarioLojaRepository;
     private final Clock clock;
+    /** Fatia D da busca: nulo (testes antigos) é busca sem sinônimos. */
+    private final com.cernecommerce.core.ports.out.estoque.SinonimoBuscaRepository sinonimoRepository;
 
     public CatalogoListaService(CatalogoListaQuery query, ProductRepository productRepository,
             WarehouseRepository warehouseRepository, SupplierRepository supplierRepository,
             SystemConfigPort systemConfig, HorarioLojaRepository horarioLojaRepository, Clock clock) {
+        this(query, productRepository, warehouseRepository, supplierRepository, systemConfig, horarioLojaRepository,
+                clock, null);
+    }
+
+    public CatalogoListaService(CatalogoListaQuery query, ProductRepository productRepository,
+            WarehouseRepository warehouseRepository, SupplierRepository supplierRepository,
+            SystemConfigPort systemConfig, HorarioLojaRepository horarioLojaRepository, Clock clock,
+            com.cernecommerce.core.ports.out.estoque.SinonimoBuscaRepository sinonimoRepository) {
+        this.sinonimoRepository = sinonimoRepository;
         this.query = query;
         this.productRepository = productRepository;
         this.warehouseRepository = warehouseRepository;
@@ -67,7 +80,7 @@ public class CatalogoListaService implements CatalogoListaUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<CatalogoItem> listar(CatalogoConsulta consulta, int page, int size, ProductSortField sort,
+    public CatalogoPagina listar(CatalogoConsulta consulta, int page, int size, ProductSortField sort,
             SortDirection direction) {
         if (consulta.fornecedorId() != null && supplierRepository.findById(consulta.fornecedorId()).isEmpty()) {
             throw new InvalidCatalogFilterException("fornecedorId", "fornecedor " + consulta.fornecedorId()
@@ -103,7 +116,31 @@ public class CatalogoListaService implements CatalogoListaUseCase {
                 sort == null ? ProductSortField.ID : sort,
                 direction == null ? SortDirection.ASC : direction);
 
+        // Busca de produtos §3.2, passo 2 (fatia D): as palavras (ou a raiz) com sinônimo casam também pelas expansões.
+        String termo = consulta.base().search();
+        List<com.cernecommerce.core.domain.model.estoque.busca.Sinonimos.Aplicado> aplicados = List.of();
+        if (sinonimoRepository != null && termo != null && !termo.isBlank()) {
+            com.cernecommerce.core.domain.model.estoque.busca.Sinonimos sinonimos =
+                    new com.cernecommerce.core.domain.model.estoque.busca.Sinonimos(sinonimoRepository.expansoes(
+                            com.cernecommerce.core.domain.model.estoque.busca.Sinonimos.chavesDe(termo)));
+            if (!sinonimos.vazio()) {
+                pedido = pedido.comSinonimos(sinonimos);
+                aplicados = sinonimos.aplicados(termo);
+            }
+        }
+
         PageResult<CatalogoMetricas> pagina = query.listar(pedido);
+        // Busca de produtos §3.2, passo 4: sem nenhum resultado exato (já com os outros filtros), repete tolerando
+        // erro de digitação. A página só vem marcada aproximada se a segunda passada achou algo.
+        boolean aproximada = false;
+        if (pagina.totalElements() == 0 && termo != null && consulta.aproximada()
+                && CasamentoDaBusca.temPalavraParaAproximar(termo)) {
+            PageResult<CatalogoMetricas> tolerante = query.listar(pedido.aproximado());
+            if (tolerante.totalElements() > 0) {
+                pagina = tolerante;
+                aproximada = true;
+            }
+        }
         List<Long> ids = pagina.content().stream().map(CatalogoMetricas::productId).toList();
         Map<Long, Product> produtos = productRepository.findAllByIdsOrdered(ids).stream()
                 .collect(Collectors.toMap(Product::id, Function.identity()));
@@ -111,7 +148,8 @@ public class CatalogoListaService implements CatalogoListaUseCase {
                 .filter(m -> produtos.containsKey(m.productId()))
                 .map(m -> new CatalogoItem(produtos.get(m.productId()), m))
                 .toList();
-        return new PageResult<>(itens, pagina.page(), pagina.size(), pagina.totalElements(), pagina.totalPages());
+        return new CatalogoPagina(new PageResult<>(itens, pagina.page(), pagina.size(), pagina.totalElements(),
+                pagina.totalPages()), aproximada, aplicados);
     }
 
     /**

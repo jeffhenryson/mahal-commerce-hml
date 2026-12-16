@@ -25,6 +25,7 @@ import com.cernecommerce.core.domain.model.estoque.Product;
 import com.cernecommerce.core.domain.model.pedido.Order;
 import com.cernecommerce.core.domain.model.pedido.OrderItem;
 import com.cernecommerce.core.ports.in.CashbackUseCase;
+import com.cernecommerce.core.ports.in.CashbackUseCase.RevogacaoPedido;
 import com.cernecommerce.core.ports.in.EstoqueUseCase;
 import com.cernecommerce.core.ports.out.SystemConfigPort;
 import com.cernecommerce.core.ports.out.cashback.CashbackEntryRepository;
@@ -53,6 +54,8 @@ public class CashbackService implements CashbackUseCase {
 
     private static final int MARGIN_IMPACT_PAGE_SIZE = 200;
     private static final int EXPIRING_SOON_WINDOW_DAYS = 30;
+    /** O dia do vencimento é o da loja, como na lista de clientes. */
+    private static final java.time.ZoneId ZONA_LOJA = java.time.ZoneId.of("America/Sao_Paulo");
 
     private final CashbackRateRepository cashbackRateRepository;
     private final CashbackEntryRepository cashbackEntryRepository;
@@ -368,7 +371,18 @@ public class CashbackService implements CashbackUseCase {
     @Override
     @Transactional
     public CashbackEntry revokeEntry(Long customerId, Long entryId) {
+        return revokeEntry(customerId, entryId, null);
+    }
+
+    /**
+     * A trava do cliente fecha a corrida com a revogação do pedido inteiro e com um resgate em andamento,
+     * como em {@link #revokeOrder}.
+     */
+    @Override
+    @Transactional
+    public CashbackEntry revokeEntry(Long customerId, Long entryId, String motivo) {
         customerRepository.findById(customerId).orElseThrow(() -> new CustomerNotFoundException(customerId));
+        cashbackEntryRepository.lockCustomer(customerId);
         CashbackEntry entry = cashbackEntryRepository.findById(entryId)
                 .filter(e -> customerId.equals(e.customerId()))
                 .orElseThrow(() -> new com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotFoundException(
@@ -381,7 +395,33 @@ public class CashbackService implements CashbackUseCase {
             throw new com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException(entryId,
                     "já foi revertido ou expirado");
         }
-        return cashbackEntryRepository.save(CashbackEntry.reversed(entry, Instant.now()));
+        return cashbackEntryRepository.save(CashbackEntry.reversed(entry, Instant.now()).withRevokeReason(motivo));
+    }
+
+    /**
+     * Fatia C das fichas — revoga, de uma vez, todo ganho ainda vivo do pedido: um {@code REVERSED} por ganho,
+     * com o motivo, na mesma transação. Estorna o valor cheio, mesmo a parte já resgatada, como
+     * {@link #revokeEntry} faz.
+     */
+    @Override
+    @Transactional
+    public RevogacaoPedido revokeOrder(Long customerId, Long orderId, String motivo) {
+        customerRepository.findById(customerId).filter(c -> !c.isAnonymized())
+                .orElseThrow(() -> new CustomerNotFoundException(customerId));
+        cashbackEntryRepository.lockCustomer(customerId);
+        List<CashbackEntry> vivos = cashbackEntryRepository.findEarnedNotReversedByCustomerId(customerId).stream()
+                .filter(e -> orderId.equals(e.orderId()))
+                .toList();
+        if (vivos.isEmpty()) {
+            throw com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException.doPedido(orderId);
+        }
+        Instant agora = Instant.now();
+        BigDecimal total = BigDecimal.ZERO;
+        for (CashbackEntry ganho : vivos) {
+            cashbackEntryRepository.save(CashbackEntry.reversed(ganho, agora).withRevokeReason(motivo));
+            total = total.add(ganho.amount());
+        }
+        return new RevogacaoPedido(total, cashbackEntryRepository.sumAvailableByCustomerId(customerId, agora));
     }
 
     /**
@@ -436,7 +476,21 @@ public class CashbackService implements CashbackUseCase {
         BigDecimal pending = cashbackEntryRepository.sumPendingByCustomerId(customerId, now);
         BigDecimal expiringSoon = cashbackEntryRepository.sumExpiringSoonByCustomerId(customerId, now,
                 now.plus(EXPIRING_SOON_WINDOW_DAYS, ChronoUnit.DAYS));
-        return new CashbackBalance(available, pending, expiringSoon);
+        // O que ainda pode vencer: ganho liberado, vivo, com sobra. Mesma regra do cashbackExpiraEm da lista.
+        List<RedeemableEarning> vivos = cashbackEntryRepository.findRedeemableEarned(customerId, now).stream()
+                .filter(r -> r.earned().expiresAt() != null && r.earned().expiresAt().isAfter(now))
+                .toList();
+        Instant proximo = vivos.stream().map(r -> r.earned().expiresAt()).min(Comparator.naturalOrder())
+                .orElse(null);
+        BigDecimal valorProximo = null;
+        if (proximo != null) {
+            java.time.LocalDate dia = proximo.atZone(ZONA_LOJA).toLocalDate();
+            valorProximo = vivos.stream()
+                    .filter(r -> r.earned().expiresAt().atZone(ZONA_LOJA).toLocalDate().equals(dia))
+                    .map(RedeemableEarning::remaining)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+        return new CashbackBalance(available, pending, expiringSoon, proximo, valorProximo);
     }
 
     @Override

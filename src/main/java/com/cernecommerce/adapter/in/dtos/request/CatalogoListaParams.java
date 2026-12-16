@@ -61,7 +61,27 @@ public record CatalogoListaParams(
         @Schema(description = "Última venda a partir deste dia") String ultimaVendaDe,
         @Schema(description = "Última venda até este dia, inclusivo") String ultimaVendaAte,
         @Schema(description = "Variação ativa com o atributo, sem acento e sem caixa", example = "Sabor:Uva")
-        String atributo) {
+        String atributo,
+        @Schema(description = "Busca de produtos: inclui inativos e arquivados. Se vier `situacao`, ela manda e este "
+                + "parâmetro é ignorado")
+        String incluirInativos,
+        @Schema(description = "Busca de produtos: `false` desliga o fallback tolerante a erro de digitação. O padrão "
+                + "é ligado")
+        String aproximada) {
+
+    /** Sem nenhum parâmetro: quem chama {@code listProducts} direto (o assistente) passa {@code null}. */
+    public static CatalogoListaParams vazio() {
+        var componentes = CatalogoListaParams.class.getRecordComponents();
+        Class<?>[] tipos = new Class<?>[componentes.length];
+        for (int i = 0; i < componentes.length; i++) {
+            tipos[i] = componentes[i].getType();
+        }
+        try {
+            return CatalogoListaParams.class.getDeclaredConstructor(tipos).newInstance(new Object[componentes.length]);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** Veio algum parâmetro novo? Sem nenhum, a lista é a de sempre. */
     public boolean algumPreenchido() {

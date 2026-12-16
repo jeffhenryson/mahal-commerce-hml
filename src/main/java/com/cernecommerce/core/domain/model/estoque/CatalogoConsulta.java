@@ -21,6 +21,10 @@ import java.util.Set;
  * @param warehouseCode  armazém do saldo e da cobertura ({@code depositoId} vence {@code warehouseCode})
  * @param vendasDe       primeiro dia comercial da janela de vendas
  * @param vendasAte      último dia comercial da janela de vendas (inclusivo)
+ * @param incluirInativos busca de produtos (fatia A): traz também os inativos e os arquivados; {@code situacao}
+ *                       vence este parâmetro
+ * @param aproximada     busca de produtos (fatia B): sem resultado exato, repete a busca tolerante a erro de
+ *                       digitação; o padrão é ligado
  */
 public record CatalogoConsulta(
         ProductFilter base,
@@ -59,7 +63,9 @@ public record CatalogoConsulta(
         LocalDate cadastradoAte,
         LocalDate ultimaVendaDe,
         LocalDate ultimaVendaAte,
-        Atributo atributo) {
+        Atributo atributo,
+        boolean incluirInativos,
+        boolean aproximada) {
 
     public CatalogoConsulta {
         base = base == null ? ProductFilter.EMPTY : base;
@@ -74,6 +80,38 @@ public record CatalogoConsulta(
         estoque = Faixa.ouVazia(estoque);
         cobertura = Faixa.ouVazia(cobertura);
         vendidos = Faixa.ouVazia(vendidos);
+    }
+
+    /** Mesma forma, sem {@code incluirInativos}: chamadores anteriores à busca de produtos. */
+    public CatalogoConsulta(ProductFilter base, List<String> categorias, List<String> marcas, Set<Situacao> situacao,
+            Set<EstoqueSituacao> estoqueSituacao, Integer semVendaDias, boolean nuncaVendido, boolean emAlta,
+            boolean semFoto, boolean semCusto, boolean semEan, boolean semCategoria, boolean semMarca,
+            boolean margemBaixa, boolean margemNegativa, boolean promocao, boolean superPromo, Set<Canal> canal,
+            boolean comVariacoes, boolean essencia, boolean itemSalao, boolean produtoTeste, Faixa preco, Faixa custo,
+            Faixa margem, Faixa estoque, Faixa cobertura, Faixa vendidos, Long fornecedorId, String warehouseCode,
+            LocalDate vendasDe, LocalDate vendasAte, LocalDate cadastradoDe, LocalDate cadastradoAte,
+            LocalDate ultimaVendaDe, LocalDate ultimaVendaAte, Atributo atributo) {
+        this(base, categorias, marcas, situacao, estoqueSituacao, semVendaDias, nuncaVendido, emAlta, semFoto,
+                semCusto, semEan, semCategoria, semMarca, margemBaixa, margemNegativa, promocao, superPromo, canal,
+                comVariacoes, essencia, itemSalao, produtoTeste, preco, custo, margem, estoque, cobertura, vendidos,
+                fornecedorId, warehouseCode, vendasDe, vendasAte, cadastradoDe, cadastradoAte, ultimaVendaDe,
+                ultimaVendaAte, atributo, false, true);
+    }
+
+    /** Mesma forma, sem {@code aproximada} (ligada). */
+    public CatalogoConsulta(ProductFilter base, List<String> categorias, List<String> marcas, Set<Situacao> situacao,
+            Set<EstoqueSituacao> estoqueSituacao, Integer semVendaDias, boolean nuncaVendido, boolean emAlta,
+            boolean semFoto, boolean semCusto, boolean semEan, boolean semCategoria, boolean semMarca,
+            boolean margemBaixa, boolean margemNegativa, boolean promocao, boolean superPromo, Set<Canal> canal,
+            boolean comVariacoes, boolean essencia, boolean itemSalao, boolean produtoTeste, Faixa preco, Faixa custo,
+            Faixa margem, Faixa estoque, Faixa cobertura, Faixa vendidos, Long fornecedorId, String warehouseCode,
+            LocalDate vendasDe, LocalDate vendasAte, LocalDate cadastradoDe, LocalDate cadastradoAte,
+            LocalDate ultimaVendaDe, LocalDate ultimaVendaAte, Atributo atributo, boolean incluirInativos) {
+        this(base, categorias, marcas, situacao, estoqueSituacao, semVendaDias, nuncaVendido, emAlta, semFoto,
+                semCusto, semEan, semCategoria, semMarca, margemBaixa, margemNegativa, promocao, superPromo, canal,
+                comVariacoes, essencia, itemSalao, produtoTeste, preco, custo, margem, estoque, cobertura, vendidos,
+                fornecedorId, warehouseCode, vendasDe, vendasAte, cadastradoDe, cadastradoAte, ultimaVendaDe,
+                ultimaVendaAte, atributo, incluirInativos, true);
     }
 
     /** Há janela de vendas? Sem ela, os campos de venda vêm nulos e os filtros de janela não se aplicam. */

@@ -39,8 +39,14 @@ public final class ConsumoCaixas {
     /**
      * @param alteradas    as caixas que mudaram, na ordem em que foram consumidas
      * @param abertasAgora as que estavam fechadas e esta saída abriu (para o aviso do PDV e a auditoria)
+     * @param saidas       a divisão da saída: avulsas primeiro, depois as caixas na ordem do consumo. A soma é
+     *                     sempre a quantidade da saída; o que as caixas não cobrem (drift) conta como avulsa
      */
-    public record Resultado(List<StockBox> alteradas, List<StockBox> abertasAgora) {
+    public record Resultado(List<StockBox> alteradas, List<StockBox> abertasAgora, List<Saida> saidas) {
+    }
+
+    /** Quantas unidades da saída vieram da caixa; {@code boxId} nulo = avulsas. */
+    public record Saida(Long boxId, BigDecimal unidades) {
     }
 
     /** {@code saldo − Σ restantes das abertas − Σ unidades das fechadas}; pode dar negativo por drift. */
@@ -62,8 +68,9 @@ public final class ConsumoCaixas {
         BigDecimal falta = saida.subtract(soltas);
         List<StockBox> alteradas = new ArrayList<>();
         List<StockBox> abertasAgora = new ArrayList<>();
+        List<Saida> dasCaixas = new ArrayList<>();
         if (falta.signum() <= 0) {
-            return new Resultado(alteradas, abertasAgora);
+            return new Resultado(alteradas, abertasAgora, dividir(saida, dasCaixas));
         }
 
         List<StockBox> abertas = caixas.stream().filter(b -> b.status() == StockBoxStatus.ABERTA)
@@ -77,6 +84,7 @@ public final class ConsumoCaixas {
             }
             int tirar = Math.min(b.remainingUnits(), inteiroParaCima(falta));
             alteradas.add(b.consumir(tirar, abertura.em()));
+            registrar(dasCaixas, b, falta, tirar);
             falta = falta.subtract(BigDecimal.valueOf(tirar));
         }
         for (StockBox b : fechadas) {
@@ -88,9 +96,29 @@ public final class ConsumoCaixas {
             abertasAgora.add(aberta);
             int tirar = Math.min(aberta.remainingUnits(), inteiroParaCima(falta));
             alteradas.add(aberta.consumir(tirar, abertura.em()));
+            registrar(dasCaixas, aberta, falta, tirar);
             falta = falta.subtract(BigDecimal.valueOf(tirar));
         }
-        return new Resultado(alteradas, abertasAgora);
+        return new Resultado(alteradas, abertasAgora, dividir(saida, dasCaixas));
+    }
+
+    /** Da caixa sai unidade inteira, mas a saída pode ter pedido só uma fração dela. */
+    private static void registrar(List<Saida> dasCaixas, StockBox caixa, BigDecimal falta, int tirar) {
+        BigDecimal unidades = falta.min(BigDecimal.valueOf(tirar));
+        if (unidades.signum() > 0) {
+            dasCaixas.add(new Saida(caixa.id(), unidades));
+        }
+    }
+
+    private static List<Saida> dividir(BigDecimal saida, List<Saida> dasCaixas) {
+        BigDecimal avulsas = saida.subtract(dasCaixas.stream().map(Saida::unidades)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        List<Saida> todas = new ArrayList<>();
+        if (avulsas.signum() > 0) {
+            todas.add(new Saida(null, avulsas));
+        }
+        todas.addAll(dasCaixas);
+        return List.copyOf(todas);
     }
 
     private static int inteiroParaCima(BigDecimal v) {

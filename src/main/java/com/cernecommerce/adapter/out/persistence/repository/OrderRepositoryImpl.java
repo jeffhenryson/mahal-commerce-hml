@@ -14,7 +14,17 @@ import com.cernecommerce.core.domain.model.pedido.OrderItem;
 import com.cernecommerce.core.domain.model.pedido.OrderStatus;
 import com.cernecommerce.core.domain.model.pedido.SalesChannel;
 import com.cernecommerce.core.ports.out.pedido.OrderRepository;
+import com.cernecommerce.adapter.out.persistence.entity.ProductEntity;
+import com.cernecommerce.adapter.out.persistence.entity.ProductVariantEntity;
+import com.cernecommerce.adapter.out.persistence.entity.SessionTierEntity;
+import com.cernecommerce.core.domain.model.pdv.SessionTier;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -26,6 +36,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 @Repository
@@ -245,12 +256,53 @@ public class OrderRepositoryImpl implements OrderRepository {
             if (f.sessionId()   != null) predicates.add(cb.equal(root.get("sessionId"), f.sessionId()));
             if (f.comandaId()   != null) predicates.add(cb.equal(root.get("comandaId"), f.comandaId()));
             if (f.orderNumber() != null) predicates.add(cb.equal(root.get("orderNumber"), f.orderNumber()));
+            if (f.produto()     != null) predicates.add(temProduto(root, query, cb, f.produto()));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
         // A Specification resolve só QUAIS pedidos entram na página, sem tocar a coleção de itens;
         // quem os carrega é o withItems, numa consulta só (PED-C002).
         return withItems(orderJpaRepository.findAll(spec,
                 PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"))), page, size);
+    }
+
+    /**
+     * Fatia B do CRM: algum item do pedido casa o texto, sem acento, no nome congelado, no SKU, no nome atual do
+     * produto (ou do pai da variação) ou no nome da faixa da sessão ({@code SESS-{id}}). O termo vai como literal,
+     * como em {@code StockMovementRepositoryImpl.searchByText}, para o Postgres não receber parâmetro sem tipo.
+     */
+    private static Predicate temProduto(Root<OrderEntity> root, CriteriaQuery<?> query, CriteriaBuilder cb,
+            String produto) {
+        Expression<String> padrao = unaccent(cb, cb.literal("%" + produto.toLowerCase(Locale.ROOT) + "%"));
+
+        Subquery<Long> itens = query.subquery(Long.class);
+        Root<OrderItemEntity> oi = itens.from(OrderItemEntity.class);
+
+        Subquery<Long> doProduto = query.subquery(Long.class);
+        Root<ProductEntity> p = doProduto.from(ProductEntity.class);
+        doProduto.select(p.get("id")).where(cb.equal(p.get("sku"), oi.get("sku")),
+                cb.like(unaccent(cb, cb.lower(p.get("name"))), padrao));
+
+        Subquery<Long> daVariacao = query.subquery(Long.class);
+        Root<ProductVariantEntity> v = daVariacao.from(ProductVariantEntity.class);
+        Join<ProductVariantEntity, ProductEntity> pai = v.join("product");
+        daVariacao.select(v.get("id")).where(cb.equal(v.get("sku"), oi.get("sku")),
+                cb.like(unaccent(cb, cb.lower(pai.get("name"))), padrao));
+
+        Subquery<Long> daFaixa = query.subquery(Long.class);
+        Root<SessionTierEntity> t = daFaixa.from(SessionTierEntity.class);
+        daFaixa.select(t.get("id")).where(
+                cb.equal(cb.concat(SessionTier.SKU_PREFIX, t.get("id").as(String.class)), oi.get("sku")),
+                cb.like(unaccent(cb, cb.lower(t.get("nome"))), padrao));
+
+        itens.select(oi.get("id")).where(cb.equal(oi.get("order"), root), cb.or(
+                cb.like(unaccent(cb, cb.lower(oi.get("productName"))), padrao),
+                cb.like(unaccent(cb, cb.lower(oi.get("sku"))), padrao),
+                cb.exists(doProduto), cb.exists(daVariacao), cb.exists(daFaixa)));
+        return cb.exists(itens);
+    }
+
+    private static Expression<String> unaccent(CriteriaBuilder cb, Expression<String> valor) {
+        return cb.function("unaccent", String.class, valor);
     }
 
     @Override

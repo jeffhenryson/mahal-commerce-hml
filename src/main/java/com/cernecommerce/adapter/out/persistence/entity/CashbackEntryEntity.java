@@ -50,4 +50,8 @@ public class CashbackEntryEntity {
     /** V206 — motivo de um lançamento fora do fluxo normal (ex.: CUSTOMER_DELETED). */
     @Column(length = 40)
     private String reason;
+
+    /** V232 — o motivo que o admin escreveu ao revogar o ganho; só no REVERSED da revogação manual. */
+    @Column(name = "revoke_reason", length = 200)
+    private String revokeReason;
 }

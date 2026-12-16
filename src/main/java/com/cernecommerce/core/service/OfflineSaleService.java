@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Venda offline no balcão (PDV-F043): a fila do caixa chega de uma vez quando a rede volta.
@@ -75,9 +76,17 @@ public class OfflineSaleService implements OfflineSaleUseCase {
     private final PdvUseCase pdvUseCase;
     private final OfflineSaleRejectionRepository rejections;
     private final AuditEventPublisherPort auditEvents;
+    /** V241 — de um cadastro mesclado para quem o absorveu; vazio quando não houve mescla. */
+    private final Function<Long, Optional<Long>> mesclados;
 
     public OfflineSaleService(PdvUseCase pdvUseCase, OfflineSaleRejectionRepository rejections,
             AuditEventPublisherPort auditEvents) {
+        this(pdvUseCase, rejections, auditEvents, id -> Optional.empty());
+    }
+
+    public OfflineSaleService(PdvUseCase pdvUseCase, OfflineSaleRejectionRepository rejections,
+            AuditEventPublisherPort auditEvents, Function<Long, Optional<Long>> mesclados) {
+        this.mesclados = mesclados;
         this.pdvUseCase = pdvUseCase;
         this.rejections = rejections;
         this.auditEvents = auditEvents;
@@ -135,7 +144,7 @@ public class OfflineSaleService implements OfflineSaleUseCase {
                     : SyncResult.rejected(r);
         }
         try {
-            SaleRegistration registration = register(session.id(), sale.customerId(), sale.items(), sale.payments(),
+            SaleRegistration registration = register(session.id(), clienteAtual(sale.customerId()), sale.items(), sale.payments(),
                     username, sale.clientSaleId(), sale.soldAt(), sale.bossDiscountPercent());
             return SyncResult.synced(sale.clientSaleId(), registration.order().id(), registration.replayed());
         } catch (RuntimeException e) {
@@ -145,7 +154,7 @@ public class OfflineSaleService implements OfflineSaleUseCase {
                 return SyncResult.synced(sale.clientSaleId(), concurrent.get(), true);
             }
             OfflineSaleRejection saved = rejections.save(OfflineSaleRejection.create(session.id(),
-                    sale.clientSaleId(), sale.soldAt(), sale.customerId(), sale.items(), sale.payments(),
+                    sale.clientSaleId(), sale.soldAt(), clienteAtual(sale.customerId()), sale.items(), sale.payments(),
                     errorCodeOf(e), e.getMessage(), username, Instant.now()));
             auditEvents.publish(AuditEvent.of(AuditEvent.EventType.OFFLINE_SALE_REJECTED, username, Map.of(
                     "sessionId", session.id(), "clientSaleId", sale.clientSaleId(), "rejectionId", saved.id(),
@@ -228,6 +237,14 @@ public class OfflineSaleService implements OfflineSaleUseCase {
         return pdvUseCase.registerSaleIdempotent(sessionId, customerId, itemCommands, List.of(), paymentCommands,
                 operator, false, null, clientSaleId, soldAt, PdvUseCase.PromotionCheck.lenient(applied), BigDecimal.ZERO,
                 PdvUseCase.BossDiscountRequest.legacy(bossDiscountPercent));
+    }
+
+    /**
+     * O terminal sem rede pode vender para um cadastro que foi mesclado nesse meio tempo: a venda vai para quem
+     * ficou, e não para o cadastro anonimizado.
+     */
+    private Long clienteAtual(Long customerId) {
+        return customerId == null ? null : mesclados.apply(customerId).orElse(customerId);
     }
 
     private OfflineSaleRejection requireRejection(Long rejectionId) {

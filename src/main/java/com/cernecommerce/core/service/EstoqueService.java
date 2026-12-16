@@ -2224,7 +2224,7 @@ public class EstoqueService implements EstoqueUseCase {
         }
         if (porCaixas && type == MovementType.SAIDA) {
             consumirCaixas(sku, warehouse, current.quantity(), quantity, movement == null ? null : movement.id(),
-                    username);
+                    username, StockMovementOriginContext.current());
         }
 
         notifyIfBelowReorderPoint(saved);
@@ -2239,15 +2239,12 @@ public class EstoqueService implements EstoqueUseCase {
      * ({@link com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas}). Na venda (pedido, comanda,
      * reserva) a caixa abre com motivo {@code VENDA} e o pedido; nas outras saídas, {@code MANUAL}. O pedido do PDV
      * só tem id depois da baixa: chega pela {@code openMovementId} em {@link #assignMovementOrigin}.
+     * V238 — grava também de que caixa saiu cada unidade, inclusive quando saiu tudo das avulsas.
      */
     private void consumirCaixas(String sku, Warehouse warehouse, BigDecimal saldoAntes, BigDecimal saida,
-            Long movimentoId, String username) {
+            Long movimentoId, String username, StockMovementOrigin origem) {
         List<com.cernecommerce.core.domain.model.estoque.caixa.StockBox> ativas =
                 stockBoxRepository.findActive(sku, warehouse.id());
-        if (ativas.isEmpty()) {
-            return;
-        }
-        StockMovementOrigin origem = StockMovementOriginContext.current();
         boolean venda = origem != null && (origem.type() == StockMovementOriginType.ORDER
                 || origem.type() == StockMovementOriginType.COMANDA
                 || origem.type() == StockMovementOriginType.RESERVATION);
@@ -2257,6 +2254,7 @@ public class EstoqueService implements EstoqueUseCase {
         var resultado = com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas.consumir(saldoAntes, saida,
                 ativas, new com.cernecommerce.core.domain.model.estoque.caixa.ConsumoCaixas.Abertura(motivo, username,
                         pedidoId, movimentoId, Instant.now()));
+        stockBoxRepository.registrarSaidas(movimentoId, resultado.saidas());
         if (resultado.alteradas().isEmpty()) {
             return;
         }
@@ -3107,12 +3105,12 @@ public class EstoqueService implements EstoqueUseCase {
         // A mercadoria saiu de verdade: o ledger tem que registrar, com o mesmo formato das outras
         // saídas, senão o histórico do SKU fica com um buraco do tamanho das vendas online.
         StockMovementOrigin scoped = StockMovementOriginContext.current();
+        StockMovementOrigin origem = scoped != null ? scoped
+                : new StockMovementOrigin(StockMovementOriginType.RESERVATION, reservationId);
         StockMovement movement = stockMovementRepository.save(StockMovement.create(reservation.sku(),
                         reservation.warehouseId(), MovementType.SAIDA, reservation.quantity(),
                         "Consumo da reserva #" + reservationId + " (" + reservation.ownerReference() + ")", username)
-                .withTrace(scoped != null ? scoped
-                                : new StockMovementOrigin(StockMovementOriginType.RESERVATION, reservationId),
-                        current.quantity(), updated.quantity()));
+                .withTrace(origem, current.quantity(), updated.quantity()));
         StockMovementOriginContext.recordMovement(movement == null ? null : movement.id());
 
         // EST-F008: a mercadoria reservada também sai de um lote de verdade quando o SKU é
@@ -3121,6 +3119,12 @@ public class EstoqueService implements EstoqueUseCase {
         productRepository.findByAnySku(reservation.sku())
                 .filter(Product::lotTracked)
                 .ifPresent(p -> consumeLotsFefo(reservation.sku(), reservation.warehouseId(), reservation.quantity()));
+
+        // Pelo mesmo motivo, as caixas: sem isto a venda do app baixava o saldo e a caixa continuava cheia.
+        if (stockBoxRepository != null && stockBoxRepository.isBoxControlled(reservation.sku())) {
+            consumirCaixas(reservation.sku(), warehouse, current.quantity(), reservation.quantity(),
+                    movement == null ? null : movement.id(), username, origem);
+        }
 
         notifyIfBelowReorderPoint(updated);
         notifyIfKitsNewlyBlocked(kitBuildableBefore, warehouse.id());

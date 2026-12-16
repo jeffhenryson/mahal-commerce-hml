@@ -42,6 +42,12 @@ public class ProductVariantResponseDTO {
     /** V223 — "Controlar por caixas" nesta variação. */
     private Boolean boxControlled;
 
+    /** V237 — cadastro da variação; estimado para as anteriores à migration. Empate se resolve pelo {@code id}. */
+    private java.time.Instant createdAt;
+
+    /** Unidades vendidas nos últimos 30 dias, com os mesmos status de venda da lista do catálogo; 0 sem venda. */
+    private java.math.BigDecimal vendidos30d;
+
     /** V224 — caixas da variação; nulo quando não é controlada por caixas. */
     private StockBoxResponses.Summary boxSummary;
 }

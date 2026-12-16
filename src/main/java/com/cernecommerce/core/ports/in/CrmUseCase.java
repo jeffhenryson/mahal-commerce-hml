@@ -196,6 +196,34 @@ public interface CrmUseCase {
     com.cernecommerce.core.domain.model.crm.CustomerSummary getCustomerSummary(Long id);
 
     /**
+     * Resumo da ficha (fatia B): os números da lista mais o padrão de compra, os tops e os contadores. Devolve
+     * tudo; quem chama omite fiado e cashback conforme a permissão.
+     */
+    com.cernecommerce.core.domain.model.crm.ResumoCliente getCustomerResumo(Long id);
+
+    /**
+     * Linha do tempo do cliente, do mais recente ao mais antigo (fatia B).
+     *
+     * @param tipos               os tipos pedidos e permitidos; vazio = página vazia
+     * @param cursor              o {@code proximoCursor} da página anterior; nulo = do começo
+     * @param verDescricaoAtencao só quem gerencia a atenção (V231) vê a descrição
+     */
+    com.cernecommerce.core.domain.model.crm.EventoTimeline.Pagina getCustomerTimeline(Long id,
+            java.util.Set<com.cernecommerce.core.domain.model.crm.EventoTimeline.Tipo> tipos, String cursor,
+            int size, boolean verDescricaoAtencao);
+
+    /**
+     * Extrato de cashback agrupado por pedido e tipo (fatia C), do mais recente ao mais antigo.
+     *
+     * @param tipos os tipos de lançamento pedidos ({@code EARNED}, {@code REDEEMED}...); vazio = todos
+     */
+    PageResult<com.cernecommerce.core.domain.model.crm.CashbackPorPedido> getCashbackPorPedido(Long id,
+            java.util.Set<String> tipos, int page, int size);
+
+    /** Ganho, uso e vencimento de cashback por mês da loja, os últimos {@code meses} (fatia C). */
+    List<com.cernecommerce.core.domain.model.crm.CashbackPorMes> getCashbackPorMes(Long id, int meses);
+
+    /**
      * V183 — segmento escolhido pelo operador (Novo, Recorrente, VIP, Em Risco, Inativo), que o
      * recálculo não sobrescreve. Nulo devolve o cliente ao cálculo automático e recalcula na hora.
      */
@@ -412,7 +440,18 @@ public interface CrmUseCase {
             AutomationAuthType authTipo,
             String authHeaderNome,
             Map<String, String> webhookHeaders,
-            List<AutomationMetadata> metadados) {
+            List<AutomationMetadata> metadados,
+            Long segmentoSalvoId) {
+
+        /** Sem segmento salvo. */
+        public AutomationCommand(String nome, CampaignTrigger gatilho, AutomationEvent evento,
+                CustomerStage segmentoAlvo, CampaignChannel canal, String template, AutomationDestination destino,
+                String webhookUrl, String workflowPath, String whatsappTemplate, String whatsappIdioma,
+                AutomationAuthType authTipo, String authHeaderNome, Map<String, String> webhookHeaders,
+                List<AutomationMetadata> metadados) {
+            this(nome, gatilho, evento, segmentoAlvo, canal, template, destino, webhookUrl, workflowPath,
+                    whatsappTemplate, whatsappIdioma, authTipo, authHeaderNome, webhookHeaders, metadados, null);
+        }
 
         @Override
         public String toString() {

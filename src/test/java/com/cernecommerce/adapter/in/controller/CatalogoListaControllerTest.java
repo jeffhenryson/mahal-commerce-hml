@@ -72,7 +72,8 @@ class CatalogoListaControllerTest {
         when(estoqueUseCase.listProducts(anyInt(), anyInt(), any(), any(), any()))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0L, 0));
         when(catalogo.listar(any(), anyInt(), anyInt(), any(), any()))
-                .thenReturn(new PageResult<>(List.of(), 0, 20, 0L, 0));
+                .thenReturn(new com.cernecommerce.core.domain.model.estoque.CatalogoPagina(
+                        new PageResult<>(List.of(), 0, 20, 0L, 0), false));
     }
 
     @Test
@@ -92,7 +93,8 @@ class CatalogoListaControllerTest {
                 new BigDecimal("60.0"), new BigDecimal("15.00"), new BigDecimal("180.00"),
                 Instant.parse("2026-01-10T12:00:00Z"), Instant.parse("2026-12-01T12:00:00Z"), false);
         when(catalogo.listar(any(), anyInt(), anyInt(), any(), any()))
-                .thenReturn(new PageResult<>(List.of(new CatalogoItem(produto, m)), 0, 25, 1L, 1));
+                .thenReturn(new com.cernecommerce.core.domain.model.estoque.CatalogoPagina(
+                        new PageResult<>(List.of(new CatalogoItem(produto, m)), 0, 25, 1L, 1), false));
 
         mockMvc.perform(get("/estoque/products")
                         .param("size", "25")
@@ -164,5 +166,95 @@ class CatalogoListaControllerTest {
         mockMvc.perform(get("/estoque/products").param("vendasDe", "2026-11-09"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("'vendasAte'")));
+    }
+
+    // Busca de produtos (PROMPT_BACKEND_BUSCA_PRODUTOS, fatia A).
+
+    @Test
+    void busca_sozinha_vaiParaOMotorDoCatalogo() throws Exception {
+        mockMvc.perform(get("/estoque/products").param("search", "Melancia Tangiers")).andExpect(status().isOk());
+
+        ArgumentCaptor<CatalogoConsulta> c = ArgumentCaptor.forClass(CatalogoConsulta.class);
+        verify(catalogo).listar(c.capture(), eq(0), eq(20), eq(ProductSortField.ID), eq(SortDirection.ASC));
+        verify(estoqueUseCase, never()).listProducts(anyInt(), anyInt(), any(), any(), any());
+        assertThat(c.getValue().base().search()).isEqualTo("melancia tangiers");
+        assertThat(c.getValue().incluirInativos()).isFalse();
+    }
+
+    @Test
+    void busca_incluirInativos_chegaNaConsulta_eValorInvalidoE400() throws Exception {
+        mockMvc.perform(get("/estoque/products").param("search", "kiwi").param("incluirInativos", "true"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<CatalogoConsulta> c = ArgumentCaptor.forClass(CatalogoConsulta.class);
+        verify(catalogo).listar(c.capture(), anyInt(), anyInt(), any(), any());
+        assertThat(c.getValue().incluirInativos()).isTrue();
+
+        mockMvc.perform(get("/estoque/products").param("incluirInativos", "talvez"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"))
+                .andExpect(jsonPath("$.message").value(containsString("'incluirInativos'")));
+    }
+
+    @Test
+    void busca_acimaDe100Caracteres_e400InvalidFilter() throws Exception {
+        mockMvc.perform(get("/estoque/products").param("search", "a".repeat(100))).andExpect(status().isOk());
+        mockMvc.perform(get("/estoque/products").param("search", "a".repeat(101)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"))
+                .andExpect(jsonPath("$.message").value(containsString("'search'")));
+    }
+
+    // Busca de produtos, fatia B.
+
+    @Test
+    void busca_envelopeComAproximada_eItemComBusca() throws Exception {
+        Product produto = Product.of(7L, "LUKY", "Luky Essência", "Essências", true, List.of());
+        com.cernecommerce.core.domain.model.estoque.busca.BuscaDoItem busca =
+                new com.cernecommerce.core.domain.model.estoque.busca.BuscaDoItem(2,
+                        new com.cernecommerce.core.domain.model.estoque.busca.BuscaDoItem.VariacaoCasada(
+                                "LUKY-LAR", "Laranja · 50 g", new BigDecimal("9")),
+                        List.of("laranja"));
+        CatalogoMetricas m = new CatalogoMetricas(7L, BigDecimal.ONE, null, null, null, null, null, null,
+                BigDecimal.ZERO, null, null, false, busca);
+        when(catalogo.listar(any(), anyInt(), anyInt(), any(), any()))
+                .thenReturn(new com.cernecommerce.core.domain.model.estoque.CatalogoPagina(
+                        new PageResult<>(List.of(new CatalogoItem(produto, m)), 0, 20, 1L, 1), true));
+
+        mockMvc.perform(get("/estoque/products").param("search", "laranja").param("sort", "RELEVANCIA"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.aproximada").value(true))
+                .andExpect(jsonPath("$.sinonimosAplicados").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].busca.nota").value(2))
+                .andExpect(jsonPath("$.content[0].busca.variacaoCasada.sku").value("LUKY-LAR"))
+                .andExpect(jsonPath("$.content[0].busca.variacaoCasada.estoque").value(9))
+                .andExpect(jsonPath("$.content[0].busca.termosCasados[0]").value("laranja"));
+
+        verify(catalogo).listar(any(), eq(0), eq(20), eq(ProductSortField.RELEVANCIA), eq(SortDirection.ASC));
+    }
+
+    @Test
+    void busca_semSearch_envelopeComAproximadaFalse_eSemBusca() throws Exception {
+        mockMvc.perform(get("/estoque/products").param("category", "Essências"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.aproximada").value(false))
+                .andExpect(jsonPath("$.sinonimosAplicados").isEmpty());
+    }
+
+    @Test
+    void busca_parametroAproximada_padraoLigado_falseDesliga_invalidoE400() throws Exception {
+        mockMvc.perform(get("/estoque/products").param("search", "gorrila")).andExpect(status().isOk());
+        mockMvc.perform(get("/estoque/products").param("search", "gorrila").param("aproximada", "false"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<CatalogoConsulta> c = ArgumentCaptor.forClass(CatalogoConsulta.class);
+        verify(catalogo, org.mockito.Mockito.times(2)).listar(c.capture(), anyInt(), anyInt(), any(), any());
+        assertThat(c.getAllValues()).extracting(CatalogoConsulta::aproximada).containsExactly(true, false);
+
+        mockMvc.perform(get("/estoque/products").param("search", "gorrila").param("aproximada", "talvez"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_FILTER"))
+                .andExpect(jsonPath("$.message").value(containsString("'aproximada'")));
     }
 }

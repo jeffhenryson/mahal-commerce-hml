@@ -150,7 +150,8 @@ public class FerramentasEstoque implements ProvedorFerramentas {
             produtos = List.of(corpo(estoque.getProduct(sku)));
             total = 1;
         } else {
-            PageResult<ProductResponseDTO> page = corpo(estoque.listProducts(0, limite(in, 10, 20),
+            com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO page =
+                    corpo(estoque.listProducts(0, limite(in, 10, 20),
                     texto(in, "busca", 100), texto(in, "categoria", 100), texto(in, "marca", 100), null, null, null,
                     enumOpcional(in, "status", ProductStatus.class), null, null, null,
                     ProductSortField.NAME, SortDirection.ASC, null));

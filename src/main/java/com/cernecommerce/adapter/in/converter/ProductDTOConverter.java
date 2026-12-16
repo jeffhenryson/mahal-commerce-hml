@@ -92,7 +92,20 @@ public class ProductDTOConverter {
         dto.setValorEstoque(m.valorEstoque());
         dto.setCreatedAt(m.createdAt());
         dto.setUpdatedAt(m.updatedAt());
+        dto.setBusca(toResponse(m.busca()));
         return dto;
+    }
+
+    private com.cernecommerce.adapter.in.dtos.response.BuscaProdutoResponseDTO toResponse(
+            com.cernecommerce.core.domain.model.estoque.busca.BuscaDoItem busca) {
+        if (busca == null) {
+            return null;
+        }
+        var v = busca.variacaoCasada();
+        return new com.cernecommerce.adapter.in.dtos.response.BuscaProdutoResponseDTO(busca.nota(),
+                v == null ? null : new com.cernecommerce.adapter.in.dtos.response.BuscaProdutoResponseDTO
+                        .VariacaoCasadaResponseDTO(v.sku(), v.rotulo(), v.estoque()),
+                busca.termosCasados());
     }
 
     public ProductResponseDTO toResponse(Product product) {

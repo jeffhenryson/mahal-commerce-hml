@@ -22,4 +22,8 @@ public class CashbackEntryResponseDTO {
     @io.swagger.v3.oas.annotations.media.Schema(nullable = true,
             description = "Motivo do lançamento fora do fluxo normal (ex.: CUSTOMER_DELETED); nulo no fluxo normal.")
     private String reason;
+    /** V232 — o motivo que o admin escreveu ao revogar o ganho; só no REVERSED da revogação manual. */
+    @io.swagger.v3.oas.annotations.media.Schema(nullable = true,
+            description = "Motivo escrito pelo admin na revogação manual; nulo nos demais lançamentos.")
+    private String revokeReason;
 }

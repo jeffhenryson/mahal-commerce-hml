@@ -78,6 +78,13 @@ public class ProductPatchRequest {
     private List<@Size(max = 2048) String> images;
 
     /**
+     * Apelidos, o "Também conhecido como" (busca de produtos, fatia C). Se vier, substitui a lista. Ausente ou nulo: a lista não muda. Vazia: apaga todos.
+     * Regras: de 1 a 60 caracteres sem os espaços das pontas, até 20, repetidos (normalizados) viram um, igual ao
+     * nome do produto é descartado. Fora disso: 400 {@code ALIAS_INVALIDO}.
+     */
+    private List<String> aliases;
+
+    /**
      * Atributos descritivos do próprio produto. Nulo mantém os atuais; uma lista (mesmo vazia)
      * substitui o conjunto inteiro — mesma semântica de {@code images}, e pelo mesmo motivo: não
      * há identidade estável por atributo que permitisse edição item a item.

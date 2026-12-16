@@ -155,6 +155,12 @@ public class CustomerRepositoryImpl implements CustomerRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<Long> findMergedInto(Long id) {
+        return customerJpaRepository.findMergedIntoId(id);
+    }
+
+    @Override
     public boolean anonymize(Long id, String nome, java.time.Instant now) {
         return customerJpaRepository.anonymize(id, nome, now) > 0;
     }

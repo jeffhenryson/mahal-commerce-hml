@@ -70,4 +70,7 @@ public interface CustomerRepository {
      * existe ou já foi anonimizado.
      */
     boolean anonymize(Long id, String nome, java.time.Instant now);
+
+    /** V241 — o cliente que absorveu este cadastro numa mescla; vazio se não foi mesclado. */
+    Optional<Long> findMergedInto(Long id);
 }

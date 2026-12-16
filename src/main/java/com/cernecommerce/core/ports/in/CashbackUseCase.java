@@ -43,6 +43,29 @@ public interface CashbackUseCase {
      */
     com.cernecommerce.core.domain.model.cashback.CashbackEntry revokeEntry(Long customerId, Long entryId);
 
+    /** O mesmo, guardando o motivo escrito pelo admin (V232); {@code motivo} pode ser nulo. */
+    com.cernecommerce.core.domain.model.cashback.CashbackEntry revokeEntry(Long customerId, Long entryId,
+            String motivo);
+
+    /**
+     * Fatia C das fichas — revoga todos os ganhos ainda vivos do pedido, com o motivo, de forma atômica.
+     *
+     * @throws com.cernecommerce.core.domain.exception.crm.CustomerNotFoundException se o cliente não existir ou
+     *         estiver anonimizado
+     * @throws com.cernecommerce.core.domain.exception.cashback.CashbackEntryNotRevocableException se o pedido não
+     *         tiver ganho vivo desse cliente
+     */
+    RevogacaoPedido revokeOrder(Long customerId, Long orderId, String motivo);
+
+    /**
+     * Resultado de {@link #revokeOrder}.
+     *
+     * @param total soma dos ganhos revogados
+     * @param saldo saldo disponível do cliente depois da revogação
+     */
+    record RevogacaoPedido(BigDecimal total, BigDecimal saldo) {
+    }
+
     /**
      * Pendência 8 — "desbloquear resgate antecipado": tudo o que está em carência passa a disponível
      * agora. Devolve o saldo depois da liberação.

@@ -44,11 +44,12 @@ public class CashbackEntryRepositoryImpl implements CashbackEntryRepository {
         entity.setOrderItemId(entry.orderItemId());
         entity.setType(entry.type().name());
         entity.setAmount(entry.amount());
-        entity.setAvailableAt(entry.availableAt());
+        entity.setAvailableAt(emMicros(entry.availableAt()));
         entity.setExpiresAt(entry.expiresAt());
         entity.setReversesEntryId(entry.reversesEntryId());
         entity.setCreatedAt(entry.createdAt());
         entity.setReason(entry.reason());
+        entity.setRevokeReason(entry.revokeReason());
         return toDomain(jpaRepository.save(entity));
     }
 
@@ -113,7 +114,15 @@ public class CashbackEntryRepositoryImpl implements CashbackEntryRepository {
 
     @Override
     public int releasePendingEarned(Long customerId, Instant now) {
-        return jpaRepository.releasePendingEarned(customerId, now);
+        return jpaRepository.releasePendingEarned(customerId, emMicros(now));
+    }
+
+    /**
+     * A coluna guarda microssegundos e o banco arredonda o resto, às vezes para cima: o lançamento "disponível agora"
+     * ficava no futuro, fora do saldo lido no mesmo instante. Cortar garante {@code available_at <= agora}.
+     */
+    private static Instant emMicros(Instant i) {
+        return i == null ? null : i.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     @Override
@@ -203,6 +212,7 @@ public class CashbackEntryRepositoryImpl implements CashbackEntryRepository {
     private CashbackEntry toDomain(CashbackEntryEntity e) {
         return CashbackEntry.of(e.getId(), e.getCustomerId(), e.getOrderId(), e.getOrderItemId(),
                 CashbackEntryType.valueOf(e.getType()), e.getAmount(), e.getAvailableAt(),
-                e.getExpiresAt(), e.getReversesEntryId(), e.getCreatedAt(), e.getReason());
+                e.getExpiresAt(), e.getReversesEntryId(), e.getCreatedAt(), e.getReason())
+                .withRevokeReason(e.getRevokeReason());
     }
 }

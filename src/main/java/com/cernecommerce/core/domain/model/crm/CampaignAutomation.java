@@ -14,6 +14,9 @@ import java.util.Map;
  * disparo em lote) e {@link CampaignTrigger#ENTRADA_ESTAGIO} (é o estágio que dispara). Em
  * {@link CampaignTrigger#EVENTO} é um filtro opcional: {@code null} = qualquer estágio.</p>
  *
+ * <p>{@code segmentoSalvoId} (V240) é o público alternativo em MANUAL e EVENTO: um {@link SegmentoSalvo}, resolvido na
+ * hora do disparo. Nunca junto com {@code segmentoAlvo}.</p>
+ *
  * <p>Uma automação de webhook sem {@code webhookUrl} (formato legado) não envia nada: o disparo só
  * registra {@link CampaignLogEntry} em {@code PENDENTE_INTEGRACAO}.</p>
  */
@@ -28,7 +31,8 @@ public record CampaignAutomation(
     boolean ativa,
     Instant criadoEm,
     AutomationDelivery entrega,
-    List<AutomationMetadata> metadados
+    List<AutomationMetadata> metadados,
+    Long segmentoSalvoId
 ) {
 
     public CampaignAutomation {
@@ -44,9 +48,16 @@ public record CampaignAutomation(
             }
         } else {
             evento = null;
-            if (segmentoAlvo == null) {
+            if (gatilho == CampaignTrigger.ENTRADA_ESTAGIO && segmentoSalvoId != null) {
+                throw new IllegalArgumentException("segmentoSalvoId não vale no gatilho " + gatilho
+                        + ": o que dispara é o estágio");
+            }
+            if (segmentoAlvo == null && segmentoSalvoId == null) {
                 throw new IllegalArgumentException("segmentoAlvo é obrigatório para o gatilho " + gatilho);
             }
+        }
+        if (segmentoAlvo != null && segmentoSalvoId != null) {
+            throw new IllegalArgumentException("use segmentoAlvo ou segmentoSalvoId, não os dois");
         }
         if (canal == null) {
             throw new IllegalArgumentException("canal é obrigatório");
@@ -56,6 +67,13 @@ public record CampaignAutomation(
         }
         entrega = entrega == null ? AutomationDelivery.webhook(null, null) : entrega;
         metadados = normalize(metadados);
+    }
+
+    /** Sem segmento salvo. */
+    public CampaignAutomation(Long id, String nome, CampaignTrigger gatilho, AutomationEvent evento,
+            CustomerStage segmentoAlvo, CampaignChannel canal, String template, boolean ativa, Instant criadoEm,
+            AutomationDelivery entrega, List<AutomationMetadata> metadados) {
+        this(id, nome, gatilho, evento, segmentoAlvo, canal, template, ativa, criadoEm, entrega, metadados, null);
     }
 
     /** Cria uma nova automação (sem id, ativa por padrão, criadoEm no momento atual, sem webhook). */
@@ -76,7 +94,7 @@ public record CampaignAutomation(
     /** Retorna uma cópia desta automação com a flag ativa/inativa atualizada. */
     public CampaignAutomation withAtiva(boolean novaAtiva) {
         return new CampaignAutomation(id, nome, gatilho, evento, segmentoAlvo, canal, template, novaAtiva, criadoEm,
-                entrega, metadados);
+                entrega, metadados, segmentoSalvoId);
     }
 
     /** Retorna uma cópia com todos os campos editáveis atualizados (PUT). Mantém id, ativa e criadoEm. */
@@ -84,7 +102,7 @@ public record CampaignAutomation(
             CustomerStage novoSegmentoAlvo, CampaignChannel novoCanal, String novoTemplate,
             AutomationDelivery novaEntrega, List<AutomationMetadata> novosMetadados) {
         return new CampaignAutomation(id, novoNome, novoGatilho, novoEvento, novoSegmentoAlvo, novoCanal, novoTemplate,
-                ativa, criadoEm, novaEntrega, novosMetadados);
+                ativa, criadoEm, novaEntrega, novosMetadados, novoSegmentoAlvo == null ? segmentoSalvoId : null);
     }
 
     public AutomationDestination destino() {

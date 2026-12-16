@@ -89,6 +89,18 @@ public class ProductResponseDTO {
     private Boolean testProduct;
 
     /**
+     * Busca de produtos (PROMPT_BACKEND_BUSCA_PRODUTOS §3.4): nota, variação casada e termos casados. Só na lista,
+     * e só quando há {@code search}; nulo nos outros casos.
+     */
+    private BuscaProdutoResponseDTO busca;
+
+    /**
+     * Apelidos do produto (busca de produtos, fatia C), na ordem gravada. Preenchido na lista, no detalhe, no
+     * cadastro e no PATCH de {@code /estoque/products}; nulo nos outros lugares que reaproveitam o DTO.
+     */
+    private List<String> aliases;
+
+    /**
      * V222 — coluna "Teste: dia 12/30 · 60%" da lista do catálogo no servidor; nulo fora de teste e nas outras
      * respostas.
      */

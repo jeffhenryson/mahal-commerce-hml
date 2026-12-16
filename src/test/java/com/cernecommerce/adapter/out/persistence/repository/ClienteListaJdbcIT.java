@@ -365,6 +365,18 @@ class ClienteListaJdbcIT {
         assertThat(query.identidades()).noneMatch(i -> i.id().equals(ids.get("B")));
     }
 
+    /** Um segmento salvo grande passa de mil ids (e, no Postgres, do teto de parâmetros). */
+    @Test
+    void muitosIds_naoEstouramAConsulta() {
+        cliente("A", "Ana");
+        cliente("B", "Bia");
+        List<Long> muitos = new java.util.ArrayList<>(java.util.stream.LongStream.rangeClosed(1, 40_000)
+                .map(i -> -i).boxed().toList());
+        muitos.add(ids.get("A"));
+
+        assertThat(chaves(listar(CriteriosCliente.NENHUM.comIds(muitos), "nome", true))).containsExactly("A");
+    }
+
     // ------------------------------------------------------------------------------------------------
     // Pelo caso de uso: duplicados e tag em lote
     // ------------------------------------------------------------------------------------------------

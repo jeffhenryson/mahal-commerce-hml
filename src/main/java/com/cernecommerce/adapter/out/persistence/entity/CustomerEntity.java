@@ -83,4 +83,8 @@ public class CustomerEntity {
      */
     @Column(name = "anonymized_at")
     private Instant anonymizedAt;
+
+    /** V241 — quem absorveu este cadastro numa mescla. Gravado por SQL em MesclaClientesJdbc, nunca por aqui. */
+    @Column(name = "merged_into_id", insertable = false, updatable = false)
+    private Long mergedIntoId;
 }
