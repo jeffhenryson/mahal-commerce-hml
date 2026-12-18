@@ -70,6 +70,13 @@ public class MesclaClientesService implements MesclaClientesUseCase {
         this.clock = clock;
     }
 
+    private com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho metricasCliente = id -> { };
+
+    /** V242 — os pedidos da origem passam a contar no RFM do destino. Setter para não mudar o construtor. */
+    public void setMetricasCliente(com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho metricasCliente) {
+        this.metricasCliente = metricasCliente;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public Previa previa(Long destinoId, Long origemId) {
@@ -109,6 +116,7 @@ public class MesclaClientesService implements MesclaClientesUseCase {
         mescla.registrar(origemId, destinoId, motivo.strip(), movidos, username, agora);
         customers.save(CampoMescla.juntar(destino, origem, escolhas));
         insights.recalculateSegments(destinoId, agora);
+        metricasCliente.mudou(destinoId);
         return new Resultado(destinoId, origemId, movidos);
     }
 

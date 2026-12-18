@@ -61,6 +61,10 @@ public class DevRoleBootstrapConfig {
         "CRM_SEGMENT_MANAGE",
         // V241 — mesclar dois cadastros do mesmo cliente.
         "CRM_CUSTOMER_MERGE",
+        // V244 — registrar contato com cliente.
+        "CRM_CONTACT_SEND",
+        // V245 — limites, textos e presente das oportunidades.
+        "CRM_OPORTUNIDADES_MANAGE",
         "USER_SECURITY_MANAGE", "CASHBACK_RATE_MANAGE", "CASHBACK_READ", "CASHBACK_ADJUST", "SALES_GOAL_MANAGE",
         "COMPRAS_READ", "COMPRAS_RECEIPT_MANAGE", "COMPRAS_SUPPLIER_MANAGE", "ECOMMERCE_READ",
         "FINANCEIRO_READ", "FINANCEIRO_CASH_FLOW_MANAGE", "LOGISTICA_READ",

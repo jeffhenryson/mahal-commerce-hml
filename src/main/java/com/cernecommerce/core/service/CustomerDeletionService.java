@@ -78,6 +78,20 @@ public class CustomerDeletionService implements CustomerDeletionUseCase {
         this.clock = clock;
     }
 
+    private com.cernecommerce.core.ports.out.crm.MetricasClienteRepository metricasCliente;
+
+    /** V242 — o RFM sai junto com o perfil. Nulo só nos testes. */
+    public void setMetricasCliente(com.cernecommerce.core.ports.out.crm.MetricasClienteRepository metricasCliente) {
+        this.metricasCliente = metricasCliente;
+    }
+
+    private com.cernecommerce.core.ports.out.crm.ContatoRepository contatos;
+
+    /** V244 — os contatos saem junto com o perfil. Nulo só nos testes. */
+    public void setContatos(com.cernecommerce.core.ports.out.crm.ContatoRepository contatos) {
+        this.contatos = contatos;
+    }
+
     @Override
     @Transactional
     public boolean deleteCustomer(Long customerId) {
@@ -105,6 +119,12 @@ public class CustomerDeletionService implements CustomerDeletionUseCase {
         customerNoteRepository.deleteAllByCustomerId(customerId);
         // V231 — a descrição de uma ocorrência é dado pessoal, como a nota.
         clienteAtencaoUseCase.apagarDoCliente(customerId);
+        if (metricasCliente != null) {
+            metricasCliente.apagar(customerId);
+        }
+        if (contatos != null) {
+            contatos.apagar(customerId);
+        }
         if (!customerRepository.anonymize(customerId, Customer.NOME_ANONIMIZADO, now)) {
             // Outra exclusão concorrente chegou antes (a trava acima torna isso raro): o resultado
             // pedido já vale, então é o mesmo caso idempotente. Ela já apagou os arquivos.

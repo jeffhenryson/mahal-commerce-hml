@@ -57,6 +57,22 @@ public class CustomerEntity {
     @Column(name = "data_nascimento")
     private LocalDate dataNascimento;
 
+    /** V243 — aniversário sem o ano; com {@code dataNascimento}, o dia e o mês dela. */
+    @Column(name = "aniversario_dia")
+    private Integer aniversarioDia;
+
+    @Column(name = "aniversario_mes")
+    private Integer aniversarioMes;
+
+    /** V243 — o PDV não pergunta o aniversário antes deste dia. */
+    @Column(name = "perguntar_aniversario_apos")
+    private LocalDate perguntarAniversarioApos;
+
+    /** V244 — falso: fora dos contatos do CRM e das automações de marketing. */
+    @org.hibernate.annotations.ColumnDefault("true")
+    @Column(name = "aceita_mensagens", nullable = false)
+    private boolean aceitaMensagens = true;
+
     /** V183 — cidade, opcional. */
     @Column(length = 100)
     private String cidade;

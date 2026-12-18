@@ -11,9 +11,10 @@ import java.util.List;
  * @param ultimos12Meses {@code periodo=12M}: pedidos, gasto e ticket só dos últimos 12 meses, nos filtros, nos
  *        campos e na ordem. A última compra é sempre de toda a história
  * @param ids só estes clientes; nulo não filtra, vazio não devolve ninguém
+ * @param rfm nível e notas (PROMPT_BACKEND_CRM_OPORTUNIDADES, A3)
  */
 public record CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valores valores, Fiado fiado,
-        Cashback cashback, Compra compra, Cadastro cadastro, boolean possiveisDuplicados, List<Long> ids) {
+        Cashback cashback, Compra compra, Cadastro cadastro, boolean possiveisDuplicados, List<Long> ids, Rfm rfm) {
 
     public static final CriteriosCliente NENHUM = new CriteriosCliente(false, null, null, null, null, null, null,
             false, null);
@@ -26,6 +27,22 @@ public record CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valore
         compra = compra == null ? Compra.NENHUMA : compra;
         cadastro = cadastro == null ? Cadastro.NENHUM : cadastro;
         ids = ids == null ? null : List.copyOf(ids);
+        rfm = rfm == null ? Rfm.NENHUM : rfm;
+    }
+
+    /** Sem os filtros de RFM. */
+    public CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valores valores, Fiado fiado,
+            Cashback cashback, Compra compra, Cadastro cadastro, boolean possiveisDuplicados, List<Long> ids) {
+        this(ultimos12Meses, recencia, valores, fiado, cashback, compra, cadastro, possiveisDuplicados, ids, null);
+    }
+
+    /** @param r nota exata, 1 a 5; quem está em SEM_COMPRAS ou PERDIDOS não tem nota e fica fora */
+    public record Rfm(NivelCliente nivel, List<SegmentoRfm> segmentos, Integer r, Integer f) {
+        public static final Rfm NENHUM = new Rfm(null, null, null, null);
+
+        public Rfm {
+            segmentos = segmentos == null ? List.of() : List.copyOf(segmentos);
+        }
     }
 
     /** Intervalo inclusivo; ponta nula não limita. */
@@ -81,9 +98,9 @@ public record CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valore
 
     public record Cadastro(Integer aniversarioMes, Integer aniversarioDias, LocalDate de, LocalDate ate,
             List<String> cidades, List<Long> semTagIds, boolean vip, boolean deOlho, boolean semTelefone,
-            boolean semEmail, boolean semCpf) {
+            boolean semEmail, boolean semCpf, boolean semAniversario) {
         public static final Cadastro NENHUM = new Cadastro(null, null, null, null, null, null, false, false, false,
-                false, false);
+                false, false, false);
 
         public Cadastro {
             cidades = cidades == null ? List.of() : List.copyOf(cidades);
@@ -93,19 +110,19 @@ public record CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valore
 
     public CriteriosCliente comIds(List<Long> novosIds) {
         return new CriteriosCliente(ultimos12Meses, recencia, valores, fiado, cashback, compra, cadastro,
-                possiveisDuplicados, novosIds);
+                possiveisDuplicados, novosIds, rfm);
     }
 
     /** Sem permissão de ver o fiado, o filtro é ignorado. */
     public CriteriosCliente semFiado() {
         return new CriteriosCliente(ultimos12Meses, recencia, valores, null, cashback, compra, cadastro,
-                possiveisDuplicados, ids);
+                possiveisDuplicados, ids, rfm);
     }
 
     /** Sem permissão de ver o cashback, o filtro é ignorado. */
     public CriteriosCliente semCashback() {
         return new CriteriosCliente(ultimos12Meses, recencia, valores, fiado, null, compra, cadastro,
-                possiveisDuplicados, ids);
+                possiveisDuplicados, ids, rfm);
     }
 
     /** Sem permissão de ver a atenção, {@code deOlho} é ignorado. */
@@ -113,7 +130,8 @@ public record CriteriosCliente(boolean ultimos12Meses, Recencia recencia, Valore
         Cadastro c = cadastro;
         return new CriteriosCliente(ultimos12Meses, recencia, valores, fiado, cashback, compra,
                 new Cadastro(c.aniversarioMes(), c.aniversarioDias(), c.de(), c.ate(), c.cidades(), c.semTagIds(),
-                        c.vip(), false, c.semTelefone(), c.semEmail(), c.semCpf()),
-                possiveisDuplicados, ids);
+                        c.vip(), false, c.semTelefone(), c.semEmail(), c.semCpf(),
+                        c.semAniversario()),
+                possiveisDuplicados, ids, rfm);
     }
 }

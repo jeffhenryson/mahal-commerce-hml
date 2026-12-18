@@ -1,5 +1,7 @@
 package com.cernecommerce.core.domain.model.crm;
 
+import com.cernecommerce.core.domain.model.cashback.CashbackEntry;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -32,10 +34,10 @@ public record EventoTimeline(String id, Tipo tipo, Instant em, String titulo, Bi
      * <ul>
      *   <li>PEDIDO: canal, status;</li>
      *   <li>FIADO_PAGAMENTO: forma de pagamento (nula quando o pagamento misturou formas);</li>
-     *   <li>CASHBACK: tipo do lançamento ({@code CashbackEntryType}); {@code quantidade} = lançamentos somados;</li>
+     *   <li>CASHBACK: tipo do lançamento ({@code CashbackEntryType}), motivo do sistema; {@code quantidade} = lançamentos somados;</li>
      *   <li>NOTA: o texto;</li>
      *   <li>ATENCAO: nível, motivo, descrição (na remoção, o motivo da remoção); {@code chave} negativa = remoção;</li>
-     *   <li>MENSAGEM: nome da automação, canal.</li>
+     *   <li>MENSAGEM: nome da automação, canal; {@code chave} negativa = contato: oportunidade, canal.</li>
      * </ul>
      */
     public record Linha(Tipo tipo, Instant em, long chave, BigDecimal valor, Long orderId, String orderNumber,
@@ -60,12 +62,27 @@ public record EventoTimeline(String id, Tipo tipo, Instant em, String titulo, Bi
             case CASHBACK -> cashback(l);
             case NOTA -> cortar(l.texto1());
             case ATENCAO -> atencao(l, verDescricaoAtencao);
-            case MENSAGEM -> "Mensagem enviada" + (l.texto1() == null ? "" : ": " + l.texto1())
+            case MENSAGEM -> l.chave() < 0 ? contato(l) : "Mensagem enviada" + (l.texto1() == null ? "" : ": " + l.texto1())
                     + (l.texto2() == null ? "" : " · " + rotulo(l.texto2()));
         };
     }
 
+    private static String contato(Linha l) {
+        // Quem vê a linha do tempo pode não poder ver o fiado.
+        String assunto = l.texto1() == null || Oportunidade.FIADO_VENCIDO.codigo().equals(l.texto1()) ? ""
+                : ": " + l.texto1().replace('-', ' ');
+        return CanalContato.COPIADO.name().equals(l.texto2()) ? "Mensagem copiada" + assunto
+                : "Mensagem enviada" + assunto + " · whatsapp";
+    }
+
     private static String cashback(Linha l) {
+        if (CashbackEntry.REASON_BIRTHDAY_GIFT.equals(l.texto2())) {
+            return switch (l.texto1()) {
+                case "REVERSED" -> "Presente de aniversário estornado";
+                case "EXPIRED" -> "Presente de aniversário venceu";
+                default -> "Ganhou presente de aniversário";
+            };
+        }
         String acao = l.texto1() == null ? "Cashback" : switch (l.texto1()) {
             case "EARNED" -> "Ganhou cashback";
             case "REDEEMED" -> "Usou cashback";

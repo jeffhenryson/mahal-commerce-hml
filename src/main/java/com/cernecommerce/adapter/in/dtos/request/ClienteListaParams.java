@@ -58,6 +58,12 @@ public record ClienteListaParams(
         String semTelefone,
         String semEmail,
         String semCpf,
+        @Schema(description = "Só quem não tem dia e mês de aniversário") String semAniversario,
         @Schema(description = "Só clientes com par na base, os do mesmo grupo juntos; preenche duplicado")
-        String possiveisDuplicados) {
+        String possiveisDuplicados,
+        @Schema(description = "VIP (tem a etiqueta VIP) ou REGULAR") String nivel,
+        @Schema(description = "SEM_COMPRAS, PERDIDOS, NOVOS, CAMPEOES, FIEIS, PROMISSORES, PRECISAM_ATENCAO, EM_RISCO "
+                + "ou HIBERNANDO") List<String> segmentoRfm,
+        @Schema(description = "Nota de recência, 1 a 5") String rfmR,
+        @Schema(description = "Nota de frequência, 1 a 5") String rfmF) {
 }

@@ -23,7 +23,8 @@ public class CashbackEntryEntity {
     @Column(name = "customer_id", nullable = false)
     private Long customerId;
 
-    @Column(name = "order_id", nullable = false)
+    /** Nulo só no presente de aniversário (V245) e no que o estorna ou expira. */
+    @Column(name = "order_id")
     private Long orderId;
 
     @Column(name = "order_item_id")

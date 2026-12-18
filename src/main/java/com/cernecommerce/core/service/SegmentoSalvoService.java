@@ -6,6 +6,7 @@ import com.cernecommerce.core.domain.model.crm.CampaignAutomation;
 import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
 import com.cernecommerce.core.domain.model.crm.DetectorDuplicados.Duplicado;
+import com.cernecommerce.core.domain.model.crm.LimitesOportunidade;
 import com.cernecommerce.core.domain.model.crm.DetectorDuplicados;
 import com.cernecommerce.core.domain.model.crm.SegmentoSalvo;
 import com.cernecommerce.core.ports.in.SegmentoSalvoUseCase;
@@ -152,10 +153,23 @@ public class SegmentoSalvoService implements SegmentoSalvoUseCase {
         }
 
         ClienteListaQuery.Consulta consulta(CustomerFilter filter) {
+            return consulta(filter, filter.oportunidade() == null ? LimitesOportunidade.PADRAO : limites());
+        }
+
+        /** Com os limites das oportunidades, mesmo sem filtrar por uma. */
+        ClienteListaQuery.Consulta consultaDeOportunidades(CustomerFilter filter) {
+            return consulta(filter, limites());
+        }
+
+        private LimitesOportunidade limites() {
+            return OportunidadeConfigService.limites(systemConfig);
+        }
+
+        private ClienteListaQuery.Consulta consulta(CustomerFilter filter, LimitesOportunidade limites) {
             BigDecimal geral = systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_KEY, BigDecimal.ZERO);
             return new ClienteListaQuery.Consulta(filter, Instant.now(),
                     systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_BALCAO_KEY, geral),
-                    systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_MESA_KEY, geral));
+                    systemConfig.getDecimal(ReceivableService.DEFAULT_CREDIT_LIMIT_MESA_KEY, geral), limites);
         }
 
         /**

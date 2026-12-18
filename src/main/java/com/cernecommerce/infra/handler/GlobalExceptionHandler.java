@@ -1110,6 +1110,12 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.FORBIDDEN, ex.getMessage(), "REFUND_NOT_OWN_SESSION", req);
     }
 
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.BirthdayAlreadySetException.class)
+    public ResponseEntity<ApiError> handleBirthdayAlreadySet(
+            com.cernecommerce.core.domain.exception.crm.BirthdayAlreadySetException ex, HttpServletRequest req) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), "BIRTHDAY_ALREADY_SET", req);
+    }
+
     @ExceptionHandler(CustomerUnderageException.class)
     public ResponseEntity<ApiError> handleCustomerUnderage(CustomerUnderageException ex, HttpServletRequest req) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "CUSTOMER_UNDERAGE", req);
@@ -2015,6 +2021,21 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleInvalidCustomerFilter(
             com.cernecommerce.core.domain.exception.crm.InvalidCustomerFilterException ex, HttpServletRequest req) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_FILTER", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.ConfigOportunidadesInvalidaException.class)
+    public ResponseEntity<ApiError> handleConfigOportunidades(
+            com.cernecommerce.core.domain.exception.crm.ConfigOportunidadesInvalidaException ex,
+            HttpServletRequest req) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage(), "VALIDATION_ERROR", req);
+    }
+
+    @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.ContatoException.class)
+    public ResponseEntity<ApiError> handleContato(com.cernecommerce.core.domain.exception.crm.ContatoException ex,
+            HttpServletRequest req) {
+        HttpStatus status = ex.motivo() == com.cernecommerce.core.domain.exception.crm.ContatoException.Motivo
+                .CONTACT_NOT_FOUND ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
+        return error(status, ex.getMessage(), ex.motivo().name(), req);
     }
 
     @ExceptionHandler(com.cernecommerce.core.domain.exception.crm.SegmentoSalvoException.class)

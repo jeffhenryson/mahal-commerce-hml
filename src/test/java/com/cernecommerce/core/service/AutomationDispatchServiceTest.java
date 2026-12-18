@@ -358,6 +358,51 @@ class AutomationDispatchServiceTest {
                 entry -> assertThat(entry.customerId()).isEqualTo(11L));
     }
 
+    // ── aceitaMensagens e contato (V244) ──────────────────────────────────────
+
+    private com.cernecommerce.core.ports.in.RetornoContatoUseCase comContatos(AutomationEvent evento) {
+        com.cernecommerce.core.ports.in.RetornoContatoUseCase contatos =
+                mock(com.cernecommerce.core.ports.in.RetornoContatoUseCase.class);
+        service.setContatos(contatos);
+        List<CampaignAutomation> ativas = List.of(evento(1L, evento, null, webhook("https://n8n.x.com/hook"),
+                List.of()));
+        when(automationRepository.findActiveByEvent(evento)).thenReturn(ativas);
+        return contatos;
+    }
+
+    @Test
+    void semAceitarMensagens_naoRecebeMarketing_masRecebeCobranca() {
+        when(customerRepository.findById(10L)).thenReturn(Optional.of(MARIA.withAceitaMensagens(false)));
+        comContatos(AutomationEvent.CASHBACK_EXPIRANDO);
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.CASHBACK_EXPIRANDO, 10L, null, "CB:10", null));
+        verifyNoInteractions(webhookPort, logRepository);
+
+        comContatos(AutomationEvent.MARCADO_VENCIDO);
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.MARCADO_VENCIDO, 10L, null, "MV:10", null));
+        verify(webhookPort).send(anyString(), any(), any());
+    }
+
+    @Test
+    void marketingEnviado_gravaContato_transacionalNao() {
+        when(webhookPort.send(any(), any(), any())).thenReturn(WebhookDispatchResult.ok(200));
+        var marketing = comContatos(AutomationEvent.CASHBACK_EXPIRANDO);
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.CASHBACK_EXPIRANDO, 10L, null, "CB:10", null));
+        verify(marketing).registrarAutomacao(10L);
+
+        var transacional = comContatos(AutomationEvent.MARCADO_VENCIDO);
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.MARCADO_VENCIDO, 10L, null, "MV:10", null));
+        verifyNoInteractions(transacional);
+    }
+
+    @Test
+    void marketingQueFalhou_naoGravaContato() {
+        var contatos = comContatos(AutomationEvent.CASHBACK_EXPIRANDO);
+        when(webhookPort.send(any(), any(), any())).thenThrow(new IllegalStateException("fora do ar"));
+        service.dispatch(AutomationOccurrence.event(AutomationEvent.CASHBACK_EXPIRANDO, 10L, null, "CB:10", null));
+        verifyNoInteractions(contatos);
+    }
+
     private static CampaignAutomation comSegmento(CampaignTrigger gatilho, AutomationEvent evento) {
         return new CampaignAutomation(1L, "Promo", gatilho, evento, null, CampaignChannel.WHATSAPP, "Oi", true,
                 Instant.now(), webhook("https://n8n.x.com/hook"), List.of(), 7L);

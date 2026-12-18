@@ -77,7 +77,9 @@ public class ShopController {
     @PostMapping("/register")
     public ResponseEntity<ShopRegisterResponseDTO> register(@Valid @RequestBody ShopRegisterRequest request) {
         ShopUseCase.CustomerRegistration registration = shopUseCase.registerCustomer(
-                request.getNome(), request.getEmail(), request.getContato(), request.getPassword());
+                request.getNome(), request.getEmail(), request.getContato(), request.getPassword(),
+                com.cernecommerce.core.domain.model.crm.Aniversario.de(request.getAniversarioDia(),
+                        request.getAniversarioMes()));
 
         ShopRegisterResponseDTO response = new ShopRegisterResponseDTO();
         response.setCustomerId(registration.customer().id());

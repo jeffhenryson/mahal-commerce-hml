@@ -1,5 +1,6 @@
 package com.cernecommerce.adapter.out.persistence.repository;
 
+import com.cernecommerce.core.domain.model.crm.Aniversario;
 import com.cernecommerce.adapter.out.persistence.entity.CustomerEntity;
 import com.cernecommerce.core.domain.model.PageResult;
 import com.cernecommerce.core.domain.model.crm.Customer;
@@ -80,6 +81,12 @@ public class CustomerRepositoryImpl implements CustomerRepository {
     }
 
     @Override
+    @Transactional
+    public void perguntarAniversarioJa(java.util.Collection<Long> ids) {
+        customerJpaRepository.perguntarAniversarioJa(ids);
+    }
+
+    @Override
     public Customer save(Customer customer) {
         // Relido quando já existe: preserva o que não é do domínio (segmento_calculado_em, V183).
         CustomerEntity entity = customer.id() == null ? new CustomerEntity()
@@ -94,6 +101,10 @@ public class CustomerRepositoryImpl implements CustomerRepository {
         entity.setCadastradoEm(customer.cadastradoEm());
         entity.setEstagio(customer.estagio());
         entity.setDataNascimento(customer.dataNascimento());
+        entity.setAniversarioDia(customer.aniversario() == null ? null : customer.aniversario().getDayOfMonth());
+        entity.setAniversarioMes(customer.aniversario() == null ? null : customer.aniversario().getMonthValue());
+        entity.setPerguntarAniversarioApos(customer.perguntarAniversarioApos());
+        entity.setAceitaMensagens(customer.aceitaMensagens());
         entity.setCidade(customer.cidade());
         entity.setAvatarUrl(customer.avatarUrl());
         entity.setSegmento(customer.segmento());
@@ -188,8 +199,10 @@ public class CustomerRepositoryImpl implements CustomerRepository {
     }
 
     private Customer toDomain(CustomerEntity e) {
-        return Customer.of(e.getId(), e.getNome(), e.getContato(), e.getEmail(), e.getCpf(), e.getOrigem(),
+        return new Customer(e.getId(), e.getNome(), e.getContato(), e.getEmail(), e.getCpf(), e.getOrigem(),
                 e.getCadastradoEm(), e.getEstagio(), e.getDataNascimento(), e.getCidade(), e.getAvatarUrl(),
-                e.getSegmento(), e.isSegmentoManual(), e.getAnonymizedAt());
+                e.getSegmento(), e.isSegmentoManual(), e.getAnonymizedAt(),
+                Aniversario.de(e.getAniversarioDia(), e.getAniversarioMes()), e.getPerguntarAniversarioApos(),
+                e.isAceitaMensagens());
     }
 }

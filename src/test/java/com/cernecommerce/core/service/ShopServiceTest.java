@@ -171,7 +171,8 @@ class ShopServiceTest {
     void registerCustomer_createsCustomerAndLinkedUserAccount() {
         Customer customer = Customer.of(7L, "Maria", "11999990000", "maria@x.com", null,
                 "MARKETPLACE", java.time.Instant.now(), com.cernecommerce.core.domain.model.crm.CustomerStage.NOVO_LEAD);
-        when(crmUseCase.createCustomer("Maria", "11999990000", "maria@x.com", null, "MARKETPLACE"))
+        when(crmUseCase.createCustomer("Maria", "11999990000", "maria@x.com", null, "MARKETPLACE", null,
+                new CrmUseCase.CustomerExtras(null, null)))
                 .thenReturn(customer);
         User user = User.customer("maria@x.com", "hashed", "maria@x.com", 7L, java.util.Set.of(new Role("ROLE_CUSTOMER")));
         when(userUseCase.createCustomerAccount("maria@x.com", "S3nha@forte", 7L)).thenReturn(user);
@@ -188,7 +189,7 @@ class ShopServiceTest {
     void registerCustomer_translatesUsernameCollisionIntoDuplicateCustomerEmail() {
         Customer customer = Customer.of(7L, "Maria", "11999990000", "maria@x.com", null,
                 "MARKETPLACE", java.time.Instant.now(), com.cernecommerce.core.domain.model.crm.CustomerStage.NOVO_LEAD);
-        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString()))
+        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString(), any(), any()))
                 .thenReturn(customer);
         when(userUseCase.createCustomerAccount(anyString(), anyString(), any()))
                 .thenThrow(new UsernameAlreadyExistsException("maria@x.com"));
@@ -201,7 +202,7 @@ class ShopServiceTest {
     void registerCustomer_translatesEmailCollisionIntoDuplicateCustomerEmail() {
         Customer customer = Customer.of(7L, "Maria", "11999990000", "maria@x.com", null,
                 "MARKETPLACE", java.time.Instant.now(), com.cernecommerce.core.domain.model.crm.CustomerStage.NOVO_LEAD);
-        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString()))
+        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString(), any(), any()))
                 .thenReturn(customer);
         when(userUseCase.createCustomerAccount(anyString(), anyString(), any()))
                 .thenThrow(new EmailAlreadyExistsException("maria@x.com"));
@@ -212,7 +213,7 @@ class ShopServiceTest {
 
     @Test
     void registerCustomer_propagatesDuplicateEmailFromCrmDirectly() {
-        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString()))
+        when(crmUseCase.createCustomer(anyString(), anyString(), anyString(), any(), anyString(), any(), any()))
                 .thenThrow(new DuplicateCustomerEmailException("maria@x.com"));
 
         assertThatThrownBy(() -> shopService.registerCustomer("Maria", "maria@x.com", "11999990000", "S3nha@forte"))

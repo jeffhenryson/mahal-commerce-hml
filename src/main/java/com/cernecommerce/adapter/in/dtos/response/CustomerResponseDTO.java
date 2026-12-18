@@ -25,6 +25,16 @@ public class CustomerResponseDTO {
     @Schema(description = "CRM-F012 — data de nascimento (yyyy-MM-dd), se informada.", example = "1990-05-17")
     private LocalDate dataNascimento;
 
+    @Schema(description = "V243 — dia do aniversário; pode existir sem `dataNascimento`.", nullable = true, example = "12")
+    private Integer aniversarioDia;
+
+    @Schema(nullable = true, example = "3")
+    private Integer aniversarioMes;
+
+    @Schema(description = "V243 — o PDV não pergunta o aniversário antes deste dia (yyyy-MM-dd). Nulo: pode perguntar, se "
+            + "não houver aniversário.", nullable = true)
+    private LocalDate perguntarAniversarioApos;
+
     @Schema(description = "Pendência 8 — soma do líquido dos pedidos pagos (PAGO, SEPARADO, ENVIADO, ENTREGUE, "
             + "CONCLUIDO, RESERVADO). Desconta o reembolso parcial. Na lista, do `periodo` pedido; no GET "
             + "por id, de sempre. Nulo só em respostas de escrita (POST/PUT/PATCH), "
@@ -93,6 +103,34 @@ public class CustomerResponseDTO {
     @Schema(description = "CRM-F015 — média de dias entre compras, contando uma por dia. Nulo com menos de 3 dias "
             + "de compra.", nullable = true)
     private Integer frequenciaDias;
+
+    @Schema(description = "V242 — VIP (tem a etiqueta VIP) ou REGULAR. Na lista e no GET por id; nulo nas respostas de "
+            + "escrita. O `segmento` VIP fixado à mão, sem a etiqueta, é REGULAR.", nullable = true)
+    private com.cernecommerce.core.domain.model.crm.NivelCliente nivel;
+
+    @Schema(description = "V242 — RFM. Nunca nulo na lista e no GET por id; r, f e m nulos em SEM_COMPRAS e PERDIDOS. "
+            + "Depois de uma venda, atualiza em instantes.", nullable = true)
+    private com.cernecommerce.core.domain.model.crm.ClienteRfm rfm;
+
+    @Schema(description = "V242 — mediana de dias entre compras, contando uma por dia. Nulo com menos de 3 dias de "
+            + "compra.", nullable = true)
+    private Integer intervaloMedianoDias;
+
+    @Schema(description = "V242 — última compra mais intervaloMedianoDias. Pode estar no passado.", nullable = true)
+    private LocalDate proximaCompraEsperada;
+
+    @Schema(description = "V244 — false: pediu para não receber mensagens.")
+    private boolean aceitaMensagens;
+
+    @Schema(description = "V244 — o contato mais recente, sem os desfeitos. Na lista e no GET por id; nulo nas respostas de "
+            + "escrita e em quem nunca foi contatado. `oportunidade` é nula em AUTOMACAO e, sem RECEIVABLE_READ, em "
+            + "fiado-vencido; `por` é nulo em AUTOMACAO.", nullable = true)
+    private com.cernecommerce.core.domain.model.crm.UltimoContato ultimoContato;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Schema(description = "Só na lista com `oportunidade`: os números que explicam por que o cliente está nela.",
+            nullable = true)
+    private com.cernecommerce.core.domain.model.crm.DadosOportunidade oportunidade;
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     @Schema(description = "CRM-F015 — só com possiveisDuplicados=true: `grupo` é o menor id do grupo e `motivos`, "

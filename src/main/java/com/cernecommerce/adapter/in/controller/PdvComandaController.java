@@ -236,7 +236,9 @@ public class PdvComandaController {
             throw new AccessDeniedException("Sem permissão para cadastrar cliente: " + LEAD_CREATE_AUTHORITY);
         }
         LeadResolution resolution = crmUseCase.resolveLead(lead.getNome(), lead.getContato(), lead.getEmail(),
-                lead.getCpf(), lead.getOrigem() == null || lead.getOrigem().isBlank() ? LEAD_ORIGIN : lead.getOrigem());
+                lead.getCpf(), lead.getOrigem() == null || lead.getOrigem().isBlank() ? LEAD_ORIGIN : lead.getOrigem(),
+                lead.getDataNascimento(), com.cernecommerce.core.domain.model.crm.Aniversario.de(
+                        lead.getAniversarioDia(), lead.getAniversarioMes()));
         if (resolution.created()) {
             publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_CREATED, authentication.getName(),
                     Map.of("customerId", String.valueOf(resolution.customer().id()))));

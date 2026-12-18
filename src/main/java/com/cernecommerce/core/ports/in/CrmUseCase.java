@@ -23,6 +23,7 @@ import com.cernecommerce.core.domain.model.crm.WebhookTestResult;
 
 import java.util.Collection;
 import java.time.LocalDate;
+import java.time.MonthDay;
 import java.util.List;
 import java.util.Map;
 
@@ -61,8 +62,19 @@ public interface CrmUseCase {
     /**
      * V183 — cidade e foto do cliente. Na atualização, campo nulo mantém o gravado e vazio apaga: um
      * client antigo, que não conhece os campos, não apaga nada ao salvar.
+     *
+     * @param aniversario     V243 — dia e mês sem o ano; com a data completa, precisa ser o dela
+     * @param aceitaMensagens V244 — nulo mantém o gravado (no cadastro, aceita)
      */
-    record CustomerExtras(String cidade, String avatarUrl) {
+    record CustomerExtras(String cidade, String avatarUrl, MonthDay aniversario, Boolean aceitaMensagens) {
+        public CustomerExtras(String cidade, String avatarUrl, MonthDay aniversario) {
+            this(cidade, avatarUrl, aniversario, null);
+        }
+
+        public CustomerExtras(String cidade, String avatarUrl) {
+            this(cidade, avatarUrl, null);
+        }
+
         public static final CustomerExtras NONE = new CustomerExtras(null, null);
     }
 
@@ -114,8 +126,27 @@ public interface CrmUseCase {
      * (CRM-F012): no cliente reaproveitado, só completa quando ele ainda não tem data — nunca
      * sobrescreve.
      */
+    default LeadResolution resolveLead(String nome, String contato, String email, String cpf, String origem,
+            LocalDate dataNascimento) {
+        return resolveLead(nome, contato, email, cpf, origem, dataNascimento, null);
+    }
+
+    /** Como a anterior, com dia e mês sem o ano (V243), que também só completam. */
     LeadResolution resolveLead(String nome, String contato, String email, String cpf, String origem,
-            LocalDate dataNascimento);
+            LocalDate dataNascimento, MonthDay aniversario);
+
+    /**
+     * V243 — a resposta do cliente à pergunta do PDV.
+     *
+     * @throws com.cernecommerce.core.domain.exception.crm.BirthdayAlreadySetException se já tiver aniversário
+     */
+    Customer completarAniversario(Long id, MonthDay aniversario);
+
+    /** V243 — o cliente não quis responder: 30 dias sem perguntar. Sem efeito em quem já tem aniversário. */
+    void adiarPerguntaDeAniversario(Long id);
+
+    /** V243 — limpa o adiamento, para o PDV perguntar no próximo atendimento. Quem não existe é ignorado. */
+    void perguntarAniversarioJa(List<Long> ids);
 
     /**
      * Busca um cliente por id. Lança

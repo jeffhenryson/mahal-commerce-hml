@@ -3,6 +3,7 @@ package com.cernecommerce.adapter.out.persistence.repository;
 import com.cernecommerce.adapter.out.persistence.entity.OrderItemRefundEntity;
 import com.cernecommerce.core.domain.model.pedido.OrderItemRefund;
 import com.cernecommerce.core.domain.model.pedido.RefundDestination;
+import com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho;
 import com.cernecommerce.core.ports.out.pedido.OrderItemRefundRepository;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,12 +19,21 @@ public class OrderItemRefundRepositoryImpl implements OrderItemRefundRepository 
 
     private final OrderItemRefundJpaRepository jpaRepository;
 
-    public OrderItemRefundRepositoryImpl(OrderItemRefundJpaRepository jpaRepository) {
+    private final OrderJpaRepository orderJpaRepository;
+    private final MetricasClienteGatilho metricasCliente;
+
+    public OrderItemRefundRepositoryImpl(OrderItemRefundJpaRepository jpaRepository,
+            OrderJpaRepository orderJpaRepository, MetricasClienteGatilho metricasCliente) {
         this.jpaRepository = jpaRepository;
+        this.orderJpaRepository = orderJpaRepository;
+        this.metricasCliente = metricasCliente;
     }
 
     @Override
     public List<OrderItemRefund> saveAll(List<OrderItemRefund> refunds) {
+        // V242 — o reembolso parcial diminui o gasto do cliente sem regravar o valor do pedido.
+        refunds.stream().map(OrderItemRefund::orderId).distinct().forEach(id -> orderJpaRepository.findById(id)
+                .ifPresent(pedido -> metricasCliente.mudou(pedido.getCustomerId())));
         return jpaRepository.saveAll(refunds.stream().map(OrderItemRefundRepositoryImpl::toEntity).toList())
                 .stream().map(OrderItemRefundRepositoryImpl::toDomain).toList();
     }

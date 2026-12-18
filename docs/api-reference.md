@@ -3879,13 +3879,14 @@ em dias da loja (America/Sao_Paulo), faixas inclusivas.
 | `frequentaSalao`, `salaoDe`, `salaoAte` | Teve sessão de mesa paga |
 | `essenciaPropria` | Tem uso não estornado de essência própria |
 | `aniversarioMes`, `aniversarioDias` | 1 a 12; de hoje até daqui a N dias (0 a 365). Nascido em 29/02 entra no dia 28 fora do ano bissexto |
+| `semAniversario` | `true`: só quem não tem dia e mês de aniversário |
 | `cadastradoDe`, `cadastradoAte`, `cidade`, `semTagId`, `vip`, `semTelefone`, `semEmail`, `semCpf` | Cadastro. `cidade` sem acento e sem caixa |
 | `deOlho` | Qualquer marcação ativa. Ignorado sem permissão de ver a atenção |
 | `possiveisDuplicados` | `true`: só quem tem par na base, com os do mesmo grupo juntos |
 | `segmentoSalvoId` | Só os clientes do segmento salvo (V240), por E com os demais. Não existe: 400. Vale também no export |
 
 `sort`: `nome`, `email`, `cadastradoEm` (padrão), `estagio`, `ultimaCompraEm`, `pedidosCount`, `ltv`, `ticketMedio`,
-`openBalance`, `overdueBalance`, `cashback`, `cashbackExpiraEm`, `frequenciaDias`, `cidade`, `aniversario`. Nulos no fim
+`openBalance`, `overdueBalance`, `cashback`, `cashbackExpiraEm`, `frequenciaDias`, `cidade`, `aniversario`, `proximaCompraEsperada`. Nulos no fim
 nos dois sentidos; o id desempata. Ordem por fiado ou cashback sem a permissão volta à padrão.
 
 Cada item traz, além dos campos de sempre: `canalPreferido`, `frequenciaDias`; `creditLimit`, `openBalance` e
@@ -3908,6 +3909,90 @@ Body: { "nome": "Sumidos", "descricao": "…", "criterios": { "semComprarDias": 
 `criterios`: os parâmetros de `GET /crm/customers`, menos página, ordem e `segmentoSalvoId`; ao menos um filtro. Na
 resposta os valores vêm em texto, e os que aceitam vários, em lista. `totalClientes` é contado na hora e ignora critério
 que o usuário não pode ver.
+
+---
+
+### Aniversário sem ano (V243)
+
+| Rota | Permissão | Resposta |
+|---|---|---|
+| `POST /crm/customers/{id}/aniversario` `{ "dia": 12, "mes": 3 }` | CRM_CUSTOMER_MANAGE ou CRM_LEAD_CREATE | 200 com o cliente; 409 `BIRTHDAY_ALREADY_SET` |
+| `POST /crm/customers/{id}/aniversario/adiar` | as mesmas | 204; 30 dias sem perguntar |
+| `POST /crm/customers/aniversario/pedir` `{ "customerIds": [1, 2] }` (até 500) | CRM_CUSTOMER_MANAGE | 204; limpa o adiamento |
+
+`aniversarioDia` e `aniversarioMes` entram em POST, PUT e lead de clientes e em `POST /shop/register`.
+
+---
+
+### Contatos (V244) — Permissão: CRM_CONTACT_SEND
+
+```
+POST /crm/contatos { "chave": "uuid", "oportunidade": "resgatar", "canal": "WHATSAPP_LINK", "customerIds": [1, 2] }
+  → 200 { "registrados": [{ "customerId": 1, "contatoId": 90 }], "ignorados": [{ "customerId": 2, "motivo": "OPT_OUT" }] }
+DELETE /crm/contatos/{id}   → 204
+// 404 CONTACT_NOT_FOUND / 409 CONTACT_UNDO_EXPIRED, CONTACT_HAS_RETURN, CONTACT_NOT_UNDOABLE
+// WHATSAPP_API: 409 TEMPLATE_NOT_CONFIGURED, CHANNEL_OFFLINE, SEND_IN_PROGRESS (repetir a mesma chave depois)
+// presente: 409 GIFT_NOT_AVAILABLE (inativo) / 400 fora de aniversariantes
+```
+
+Até 200 clientes. `chave` repetida devolve a mesma resposta. Canais: `WHATSAPP_LINK`, `COPIADO`, `WHATSAPP_API`. Motivos:
+`OPT_OUT`, `DE_OLHO` (`BLOQUEADO` sem `CRM_CUSTOMER_ATENCAO_READ`), `SEM_TELEFONE`, `FALHA_ENVIO`, `NAO_ENCONTRADO`. Cliente ganha
+`aceitaMensagens` (POST, PUT e respostas) e `ultimoContato` (lista e GET por id). Com `"presente": true`, cada registrado
+traz `presente`: `CONCEDIDO`, `SEM_CPF`, `JA_RECEBEU` ou `FORA_DA_DATA`.
+
+---
+
+### GET e PUT /crm/oportunidades/config (V245) — Permissão: CRM_CUSTOMER_READ / CRM_OPORTUNIDADES_MANAGE
+
+```json
+{
+  "limites": { "primeiraCompraValorMin": 80.00, "primeiraCompraFatorTicket": 1.5, "primeiraCompraDias": 30,
+               "resgatarFatorIntervalo": 2.0, "resgatarDiasMin": 15, "maioresCompradoresPercent": 10,
+               "quaseVipPercent": 15, "cashbackParadoMin": 5.00, "cashbackParadoDias": 30, "cashbackExpiraDias": 7,
+               "nuncaCompraramDias": 7, "contatadoDias": 14, "retornoDias": 14 },
+  "modelos": [{ "oportunidade": "resgatar", "texto": "Oi, {nome}!", "templateMeta": null, "templateIdioma": "pt_BR" }],
+  "presente": { "ativo": false, "valor": 10.00, "validadeDias": 15 }
+}
+```
+
+`limites` e `presente` vão inteiros; modelo ausente fica como estava. Variáveis: `{nome}`, `{favorito}`,
+`{saldo_cashback}`, `{dias}`. Fora da faixa: 400 `VALIDATION_ERROR`.
+
+---
+
+### GET /crm/oportunidades — Permissão: CRM_CUSTOMER_READ
+
+```json
+{
+  "contadorMenu": 14,
+  "cartoes": [{ "oportunidade": "resgatar", "quantidade": 18, "valor": 1240.00,
+                "clientes": [{ "id": 7, "nome": "Caio", "avatarUrl": null }],
+                "retorno": { "contatados": 18, "voltaram": 6, "valor": 412.00 } }],
+  "cadastro": { "semAniversario": 0, "nuncaCompraram": 0, "duplicados": 0, "semTelefone": 0 }
+}
+```
+
+A lista de cada cartão é `GET /crm/customers?oportunidade=`: `aniversariantes` (com `aniversario=HOJE|7D|MES`),
+`primeira-compra`, `resgatar`, `atrasados`, `maiores-compradores`, `quase-vip`, `cashback-parado`, `fiado-vencido` e
+`nunca-compraram`. Cada item ganha o bloco `oportunidade`. Sem `RECEIVABLE_READ` ou `CASHBACK_READ`, o cartão do fiado ou
+do cashback não vem, e a lista dele sai vazia.
+
+---
+
+### RFM (V242) — Permissão: CRM_CUSTOMER_READ
+
+```
+GET /crm/customers/{id}/rfm/historico?meses=12   → 200 [{ "mes": "2026-11", "segmento": "EM_RISCO" }]
+GET /crm/rfm/matriz                              → 200 { atualizadoEm, celulas: [25], segmentos: [9] }
+// 400 INVALID_FILTER / 404 CUSTOMER_NOT_FOUND
+```
+
+`GET /crm/customers` e `GET /crm/customers/{id}` trazem `nivel` (`VIP`, pela etiqueta, ou `REGULAR`),
+`rfm: { r, f, m, segmento, desde }`, `intervaloMedianoDias` e `proximaCompraEsperada`. Filtros da lista: `nivel`,
+`segmentoRfm` (repetível), `rfmR` e `rfmF` (1 a 5). O painel ganha `porSegmentoRfm`.
+
+Segmentos: `SEM_COMPRAS`, `PERDIDOS`, `NOVOS`, `CAMPEOES`, `FIEIS`, `PROMISSORES`, `PRECISAM_ATENCAO`, `EM_RISCO`,
+`HIBERNANDO`. Os dois primeiros não têm notas; os três primeiros ficam fora das células da matriz.
 
 ---
 

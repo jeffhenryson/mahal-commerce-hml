@@ -1,5 +1,7 @@
 package com.cernecommerce.core.service;
 
+import com.cernecommerce.core.domain.model.crm.Aniversario;
+import com.cernecommerce.core.domain.exception.crm.BirthdayAlreadySetException;
 import com.cernecommerce.core.ports.out.crm.CustomerInsightsRepository;
 import com.cernecommerce.core.ports.out.SystemConfigPort;
 import com.cernecommerce.core.ports.out.crm.ClienteListaQuery;
@@ -63,6 +65,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.MonthDay;
 import java.time.Period;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -85,6 +88,7 @@ public class CrmService implements CrmUseCase {
     private static final ZoneId ZONA_LOJA = ZoneId.of("America/Sao_Paulo");
     private static final int IDADE_MINIMA = 18;
     private static final int IDADE_MAXIMA = 120;
+    private static final int DIAS_SEM_PERGUNTAR_ANIVERSARIO = 30;
 
     /**
      * Pendência 8 — tags, segmento e métricas do painel, vindos de pedidos, cashback e campanhas. Nulo nos
@@ -136,6 +140,20 @@ public class CrmService implements CrmUseCase {
         this.segmentosSalvos = segmentosSalvos;
     }
 
+    private com.cernecommerce.core.ports.in.MetricasClienteUseCase metricasCliente;
+
+    /** V242 — RFM no painel. */
+    public void setMetricasCliente(com.cernecommerce.core.ports.in.MetricasClienteUseCase metricasCliente) {
+        this.metricasCliente = metricasCliente;
+    }
+
+    private com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidades;
+
+    /** Primeira compra e favorito na lista com {@code ?oportunidade=}. */
+    public void setOportunidades(com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidades) {
+        this.oportunidades = oportunidades;
+    }
+
     private FichaClienteQuery fichaCliente;
 
     /** Resumo e linha do tempo da ficha (fatia B). */
@@ -184,6 +202,7 @@ public class CrmService implements CrmUseCase {
     public Customer createCustomer(String nome, String contato, String email, String cpf, String origem,
             LocalDate dataNascimento, CustomerExtras extras) {
         validateDataNascimento(dataNascimento);
+        Aniversario.conferir(dataNascimento, extras == null ? null : extras.aniversario());
         // CRM-C005: email e cpf são opcionais agora — só checa duplicidade do que veio preenchido.
         // CRM-C006: normaliza antes (CPF só dígitos, "" vira null) — sem isso "" passava e o 2º
         // cliente leve batia na unique de email.
@@ -195,6 +214,12 @@ public class CrmService implements CrmUseCase {
                 CustomerIdentifiers.normalizeContato(origem)).withDataNascimento(dataNascimento);
         if (extras != null) {
             customer = customer.withCidadeEAvatar(extras.cidade(), extras.avatarUrl());
+            if (extras.aniversario() != null) {
+                customer = customer.withAniversario(extras.aniversario());
+            }
+            if (extras.aceitaMensagens() != null) {
+                customer = customer.withAceitaMensagens(extras.aceitaMensagens());
+            }
         }
         return customerRepository.save(customer);
     }
@@ -204,6 +229,7 @@ public class CrmService implements CrmUseCase {
     public Customer updateCustomer(Long id, String nome, String contato, String email, String cpf, String origem,
             LocalDate dataNascimento, CustomerExtras extras) {
         validateDataNascimento(dataNascimento);
+        Aniversario.conferir(dataNascimento, extras == null ? null : extras.aniversario());
         Customer current = requireCustomer(id);
         String normalizedContato = CustomerIdentifiers.normalizeContato(contato);
         String normalizedEmail = CustomerIdentifiers.normalizeEmail(email);
@@ -213,6 +239,14 @@ public class CrmService implements CrmUseCase {
                 normalizedEmail, normalizedCpf, CustomerIdentifiers.normalizeContato(origem));
         if (dataNascimento != null) {
             updated = updated.withDataNascimento(dataNascimento);
+        } else if (extras != null && extras.aniversario() != null
+                && !extras.aniversario().equals(updated.aniversario())) {
+            updated = updated.withAniversario(extras.aniversario());
+            // O ano ficou e o dia mudou: a idade pode ter mudado junto.
+            validateDataNascimento(updated.dataNascimento());
+        }
+        if (extras != null && extras.aceitaMensagens() != null) {
+            updated = updated.withAceitaMensagens(extras.aceitaMensagens());
         }
         // V183 — nulo mantém o gravado, vazio apaga (withCidadeEAvatar transforma vazio em nulo).
         if (extras != null && (extras.cidade() != null || extras.avatarUrl() != null)) {
@@ -225,8 +259,9 @@ public class CrmService implements CrmUseCase {
     @Override
     @Transactional
     public LeadResolution resolveLead(String nome, String contato, String email, String cpf, String origem,
-            LocalDate dataNascimento) {
+            LocalDate dataNascimento, MonthDay aniversario) {
         validateDataNascimento(dataNascimento);
+        Aniversario.conferir(dataNascimento, aniversario);
         String normalizedCpf = CustomerIdentifiers.normalizeCpf(cpf);
         String normalizedEmail = CustomerIdentifiers.normalizeEmail(email);
         Optional<Customer> existing = Optional.empty();
@@ -241,14 +276,43 @@ public class CrmService implements CrmUseCase {
         }
         if (existing.isEmpty()) {
             return new LeadResolution(createCustomer(nome, contato, email, cpf, origem, dataNascimento,
-                    CustomerExtras.NONE), true);
+                    new CustomerExtras(null, null, aniversario)), true);
         }
         Customer completed = completeMissingIdentifiers(existing.get(), contato, normalizedEmail, normalizedCpf);
         // CRM-F012 — mesma regra dos identificadores: completa o que faltava, nunca sobrescreve.
-        if (dataNascimento != null && completed.dataNascimento() == null) {
+        if (dataNascimento != null && completed.dataNascimento() == null && (completed.aniversario() == null
+                || completed.aniversario().equals(MonthDay.from(dataNascimento)))) {
             completed = customerRepository.save(completed.withDataNascimento(dataNascimento));
+        } else if (aniversario != null && completed.aniversario() == null) {
+            completed = customerRepository.save(completed.withAniversario(aniversario));
         }
         return new LeadResolution(completed, false);
+    }
+
+    @Override
+    @Transactional
+    public Customer completarAniversario(Long id, MonthDay aniversario) {
+        Customer customer = requireCustomer(id);
+        if (customer.aniversario() != null) {
+            throw new BirthdayAlreadySetException(id);
+        }
+        return customerRepository.save(customer.withAniversario(aniversario));
+    }
+
+    @Override
+    @Transactional
+    public void adiarPerguntaDeAniversario(Long id) {
+        Customer customer = requireCustomer(id);
+        if (customer.aniversario() == null) {
+            customerRepository.save(customer.perguntandoAniversarioApos(
+                    LocalDate.now(ZONA_LOJA).plusDays(DIAS_SEM_PERGUNTAR_ANIVERSARIO)));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void perguntarAniversarioJa(List<Long> ids) {
+        customerRepository.perguntarAniversarioJa(ids);
     }
 
     /**
@@ -554,6 +618,13 @@ public class CrmService implements CrmUseCase {
         return insights == null ? 0 : insights.recalculateSegments(null, Instant.now());
     }
 
+    private com.cernecommerce.core.ports.out.crm.ContatoRepository contatos;
+
+    /** V244 — o último contato na lista e na ficha. Nulo só nos testes. */
+    public void setContatos(com.cernecommerce.core.ports.out.crm.ContatoRepository contatos) {
+        this.contatos = contatos;
+    }
+
     /** Nome, contato e tags da página em lote, na ordem dos números. */
     private List<CustomerSummary> montar(List<ClienteMetricas> metricas, Map<Long, Duplicado> duplicados) {
         if (metricas.isEmpty()) {
@@ -562,9 +633,16 @@ public class CrmService implements CrmUseCase {
         List<Long> ids = metricas.stream().map(ClienteMetricas::customerId).toList();
         Map<Long, Customer> clientes = findCustomersByIds(ids);
         Map<Long, List<String>> tags = insights.tagNamesFor(ids);
+        Map<Long, com.cernecommerce.core.domain.model.crm.DadosOportunidade.Detalhes> detalhes =
+                metricas.get(0).oportunidade() == null ? Map.of() : oportunidades.detalhes(ids);
+        Map<Long, com.cernecommerce.core.domain.model.crm.UltimoContato> contatados =
+                contatos == null ? Map.of() : contatos.ultimos(ids);
         return metricas.stream().filter(m -> clientes.containsKey(m.customerId()))
                 .map(m -> CustomerSummary.of(clientes.get(m.customerId()),
-                        tags.getOrDefault(m.customerId(), List.of()), m, duplicados.get(m.customerId())))
+                        tags.getOrDefault(m.customerId(), List.of()), m.oportunidade() == null ? m
+                                : m.com(detalhes.getOrDefault(m.customerId(),
+                                        com.cernecommerce.core.domain.model.crm.DadosOportunidade.Detalhes.NENHUM)),
+                        duplicados.get(m.customerId()), contatados.get(m.customerId())))
                 .toList();
     }
 
@@ -701,7 +779,8 @@ public class CrmService implements CrmUseCase {
                 insights.whatsappDispatchesBetween(inicioMes.toInstant(), inicioMes.plusMonths(1).toInstant()),
                 insights.countBySegmento(),
                 customerRepository.countByStage(),
-                insights.cashbackAvailableTotal(now));
+                insights.cashbackAvailableTotal(now),
+                metricasCliente == null ? Map.of() : metricasCliente.contarPorSegmento());
     }
 
     @Override

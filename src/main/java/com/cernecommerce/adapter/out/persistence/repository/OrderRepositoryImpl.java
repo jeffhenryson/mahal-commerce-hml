@@ -13,6 +13,7 @@ import com.cernecommerce.core.domain.model.pedido.OrderDelivery;
 import com.cernecommerce.core.domain.model.pedido.OrderItem;
 import com.cernecommerce.core.domain.model.pedido.OrderStatus;
 import com.cernecommerce.core.domain.model.pedido.SalesChannel;
+import com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho;
 import com.cernecommerce.core.ports.out.pedido.OrderRepository;
 import com.cernecommerce.adapter.out.persistence.entity.ProductEntity;
 import com.cernecommerce.adapter.out.persistence.entity.ProductVariantEntity;
@@ -48,8 +49,11 @@ public class OrderRepositoryImpl implements OrderRepository {
 
     private final OrderJpaRepository orderJpaRepository;
 
-    public OrderRepositoryImpl(OrderJpaRepository orderJpaRepository) {
+    private final MetricasClienteGatilho metricasCliente;
+
+    public OrderRepositoryImpl(OrderJpaRepository orderJpaRepository, MetricasClienteGatilho metricasCliente) {
         this.orderJpaRepository = orderJpaRepository;
+        this.metricasCliente = metricasCliente;
     }
 
     @Override
@@ -59,6 +63,9 @@ public class OrderRepositoryImpl implements OrderRepository {
         entity.setOrderNumber(order.orderNumber());
         entity.setChannel(order.channel().name());
         entity.setStatus(order.status().name());
+        // V242 — toda gravação de pedido passa aqui. Na troca de cliente, mudam os números dos dois.
+        metricasCliente.mudou(entity.getCustomerId());
+        metricasCliente.mudou(order.customerId());
         entity.setCustomerId(order.customerId());
         entity.setSessionId(order.sessionId());
         entity.setWarehouseCode(order.warehouseCode());

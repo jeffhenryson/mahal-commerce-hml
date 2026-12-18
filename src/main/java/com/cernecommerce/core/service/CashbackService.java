@@ -398,6 +398,30 @@ public class CashbackService implements CashbackUseCase {
         return cashbackEntryRepository.save(CashbackEntry.reversed(entry, Instant.now()).withRevokeReason(motivo));
     }
 
+    @Override
+    @Transactional
+    public CashbackEntry concederPresente(Long customerId, BigDecimal valor, int validadeDias) {
+        cashbackEntryRepository.lockCustomer(customerId);
+        return cashbackEntryRepository.save(
+                CashbackEntry.birthdayGift(customerId, Money.of(valor), Instant.now(), validadeDias));
+    }
+
+    @Override
+    @Transactional
+    public boolean estornarPresente(Long entryId) {
+        CashbackEntry presente = cashbackEntryRepository.findById(entryId)
+                .filter(e -> CashbackEntry.REASON_BIRTHDAY_GIFT.equals(e.reason())).orElse(null);
+        if (presente == null) {
+            return false;
+        }
+        cashbackEntryRepository.lockCustomer(presente.customerId());
+        if (cashbackEntryRepository.isReversed(entryId) || consumedOf(entryId).signum() != 0) {
+            return false;
+        }
+        cashbackEntryRepository.save(CashbackEntry.reversed(presente, Instant.now()));
+        return true;
+    }
+
     /**
      * Fatia C das fichas — revoga, de uma vez, todo ganho ainda vivo do pedido: um {@code REVERSED} por ganho,
      * com o motivo, na mesma transação. Estorna o valor cheio, mesmo a parte já resgatada, como

@@ -2,6 +2,7 @@ package com.cernecommerce.core.domain.model.crm;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.MonthDay;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +22,12 @@ import java.util.regex.Pattern;
  * <p>{@code dataNascimento} (CRM-F012) é opcional e base da automação de aniversário. A regra de
  * idade (18 a 120 anos) é do cadastro, no serviço — não daqui: um registro lido do banco não pode
  * deixar de ser válido só porque o tempo passou.</p>
+ *
+ * <p>{@code aniversario} (V243) é o dia e o mês, que podem existir sem o ano. Com {@code dataNascimento}, são sempre os
+ * dela. {@code perguntarAniversarioApos}: o PDV não pergunta antes deste dia; nulo para quem já tem aniversário.</p>
+ *
+ * <p>{@code aceitaMensagens} (V244): falso tira o cliente dos contatos do CRM e das automações de marketing. Mensagem de
+ * pedido e de cobrança continua.</p>
  */
 public record Customer(
     Long id,
@@ -36,7 +43,10 @@ public record Customer(
     String avatarUrl,
     String segmento,
     boolean segmentoManual,
-    Instant anonymizedAt
+    Instant anonymizedAt,
+    MonthDay aniversario,
+    LocalDate perguntarAniversarioApos,
+    boolean aceitaMensagens
 ) {
 
     /** V183 — segmentos válidos. Texto livre para o front (badge), conjunto fechado aqui. */
@@ -71,6 +81,16 @@ public record Customer(
         if (!SEGMENTOS.contains(segmento)) {
             throw new IllegalArgumentException("segmento inválido: " + segmento);
         }
+        aniversario = dataNascimento != null ? MonthDay.from(dataNascimento) : aniversario;
+        perguntarAniversarioApos = aniversario != null ? null : perguntarAniversarioApos;
+    }
+
+    /** Forma anterior a V243: o aniversário é o da data completa. */
+    public Customer(Long id, String nome, String contato, String email, String cpf, String origem,
+            Instant cadastradoEm, CustomerStage estagio, LocalDate dataNascimento, String cidade, String avatarUrl,
+            String segmento, boolean segmentoManual, Instant anonymizedAt) {
+        this(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento, cidade, avatarUrl,
+                segmento, segmentoManual, anonymizedAt, null, null, true);
     }
 
     /** V206 — forma anterior à anonimização: cliente ativo. */
@@ -126,25 +146,50 @@ public record Customer(
     public Customer withProfile(String novoNome, String novoContato, String novoEmail, String novoCpf,
             String novaOrigem) {
         return new Customer(id, novoNome, novoContato, novoEmail, novoCpf, novaOrigem, cadastradoEm, estagio,
-                dataNascimento, cidade, avatarUrl, segmento, segmentoManual, anonymizedAt);
+                dataNascimento, cidade, avatarUrl, segmento, segmentoManual, anonymizedAt, aniversario,
+                perguntarAniversarioApos, aceitaMensagens);
     }
 
-    /** Retorna uma cópia com a data de nascimento trocada (CRM-F012). */
+    /** Retorna uma cópia com a data de nascimento trocada (CRM-F012), e o aniversário com ela. */
     public Customer withDataNascimento(LocalDate novaDataNascimento) {
         return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, novaDataNascimento,
-                cidade, avatarUrl, segmento, segmentoManual, anonymizedAt);
+                cidade, avatarUrl, segmento, segmentoManual, anonymizedAt, aniversario,
+                perguntarAniversarioApos, aceitaMensagens);
+    }
+
+    /**
+     * Troca dia e mês. Quem já tem a data completa mantém o ano; só o perde em 29/02 de um ano que não é bissexto.
+     */
+    public Customer withAniversario(MonthDay novo) {
+        LocalDate data = dataNascimento == null || !novo.isValidYear(dataNascimento.getYear()) ? null
+                : novo.atYear(dataNascimento.getYear());
+        return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, data, cidade, avatarUrl,
+                segmento, segmentoManual, anonymizedAt, novo, null, aceitaMensagens);
+    }
+
+    /** O PDV volta a perguntar o aniversário neste dia; nulo, já no próximo atendimento. */
+    public Customer perguntandoAniversarioApos(LocalDate dia) {
+        return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento, cidade,
+                avatarUrl, segmento, segmentoManual, anonymizedAt, aniversario, dia, aceitaMensagens);
+    }
+
+    public Customer withAceitaMensagens(boolean aceita) {
+        return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento, cidade,
+                avatarUrl, segmento, segmentoManual, anonymizedAt, aniversario, perguntarAniversarioApos, aceita);
     }
 
     /** Retorna uma cópia deste cliente com o estágio atualizado. */
     public Customer withEstagio(CustomerStage novoEstagio) {
         return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, novoEstagio, dataNascimento,
-                cidade, avatarUrl, segmento, segmentoManual, anonymizedAt);
+                cidade, avatarUrl, segmento, segmentoManual, anonymizedAt, aniversario,
+                perguntarAniversarioApos, aceitaMensagens);
     }
 
     /** V183 — cidade e foto. Vazio vira nulo. */
     public Customer withCidadeEAvatar(String novaCidade, String novoAvatarUrl) {
         return new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento,
-                blankToNull(novaCidade), blankToNull(novoAvatarUrl), segmento, segmentoManual, anonymizedAt);
+                blankToNull(novaCidade), blankToNull(novoAvatarUrl), segmento, segmentoManual, anonymizedAt, aniversario,
+                perguntarAniversarioApos, aceitaMensagens);
     }
 
     /**
@@ -154,9 +199,11 @@ public record Customer(
     public Customer withSegmentoManual(String novoSegmento) {
         return novoSegmento == null
                 ? new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento, cidade,
-                        avatarUrl, segmento, false, anonymizedAt)
+                        avatarUrl, segmento, false, anonymizedAt, aniversario,
+                        perguntarAniversarioApos, aceitaMensagens)
                 : new Customer(id, nome, contato, email, cpf, origem, cadastradoEm, estagio, dataNascimento, cidade,
-                        avatarUrl, novoSegmento, true, anonymizedAt);
+                        avatarUrl, novoSegmento, true, anonymizedAt, aniversario,
+                        perguntarAniversarioApos, aceitaMensagens);
     }
 
     /** Reconstitui com todos os campos (V183). */

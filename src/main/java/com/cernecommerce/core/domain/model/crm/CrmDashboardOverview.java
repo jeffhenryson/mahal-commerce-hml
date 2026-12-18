@@ -18,8 +18,16 @@ public record CrmDashboardOverview(
     long disparosWhatsappMes,
     Map<String, Long> porSegmento,
     Map<CustomerStage, Long> porEstagio,
-    BigDecimal cashbackEmAberto
+    BigDecimal cashbackEmAberto,
+    Map<SegmentoRfm, Long> porSegmentoRfm
 ) {
+    /** Sem o RFM. */
+    public CrmDashboardOverview(long totalClientes, long clientesAtivos, BigDecimal ltvMedio, long disparosWhatsappMes,
+            Map<String, Long> porSegmento, Map<CustomerStage, Long> porEstagio, BigDecimal cashbackEmAberto) {
+        this(totalClientes, clientesAtivos, ltvMedio, disparosWhatsappMes, porSegmento, porEstagio, cashbackEmAberto,
+                Map.of());
+    }
+
     /** Sem o cashback em aberto (anterior à pendência 8). */
     public CrmDashboardOverview(long totalClientes, long clientesAtivos, BigDecimal ltvMedio, long disparosWhatsappMes,
             Map<String, Long> porSegmento, Map<CustomerStage, Long> porEstagio) {

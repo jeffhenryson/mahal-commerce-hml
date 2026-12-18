@@ -154,8 +154,10 @@ public class ShopService implements ShopUseCase {
 
     @Override
     @Transactional
-    public CustomerRegistration registerCustomer(String nome, String email, String contato, String rawPassword) {
-        Customer customer = crmUseCase.createCustomer(nome, contato, email, null, MARKETPLACE_ORIGIN);
+    public CustomerRegistration registerCustomer(String nome, String email, String contato, String rawPassword,
+            java.time.MonthDay aniversario) {
+        Customer customer = crmUseCase.createCustomer(nome, contato, email, null, MARKETPLACE_ORIGIN, null,
+                new CrmUseCase.CustomerExtras(null, null, aniversario));
         try {
             User user = userUseCase.createCustomerAccount(email, rawPassword, customer.id());
             return new CustomerRegistration(customer, user);

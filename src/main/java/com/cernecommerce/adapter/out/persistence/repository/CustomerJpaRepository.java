@@ -88,9 +88,16 @@ public interface CustomerJpaRepository extends JpaRepository<CustomerEntity, Lon
     @Query("""
             UPDATE CustomerEntity c SET c.anonymizedAt = :now, c.nome = :nome, c.contato = NULL,
                    c.phoneNormalized = NULL, c.email = NULL, c.cpf = NULL, c.dataNascimento = NULL,
-                   c.cidade = NULL, c.avatarUrl = NULL, c.origem = NULL,
+                   c.aniversarioDia = NULL, c.aniversarioMes = NULL, c.perguntarAniversarioApos = NULL,
+                   c.aceitaMensagens = true, c.cidade = NULL, c.avatarUrl = NULL, c.origem = NULL,
                    c.estagio = com.cernecommerce.core.domain.model.crm.CustomerStage.NOVO_LEAD,
                    c.segmento = 'Novo', c.segmentoManual = false, c.segmentoCalculadoEm = NULL
              WHERE c.id = :id AND c.anonymizedAt IS NULL""")
     int anonymize(@Param("id") Long id, @Param("nome") String nome, @Param("now") java.time.Instant now);
+
+    /** V243 — limpa o adiamento da pergunta do aniversário. */
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE CustomerEntity c SET c.perguntarAniversarioApos = NULL"
+            + " WHERE c.id IN :ids AND c.perguntarAniversarioApos IS NOT NULL")
+    int perguntarAniversarioJa(@Param("ids") java.util.Collection<Long> ids);
 }

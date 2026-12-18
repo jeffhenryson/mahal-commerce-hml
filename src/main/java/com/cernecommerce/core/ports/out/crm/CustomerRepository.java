@@ -43,6 +43,9 @@ public interface CustomerRepository {
 
     Customer save(Customer customer);
 
+    /** V243 — limpa o adiamento da pergunta do aniversário. */
+    void perguntarAniversarioJa(java.util.Collection<Long> ids);
+
     /** Lista clientes paginados, filtrando por nome ou contato quando {@code search} não for nulo/vazio. */
     PageResult<Customer> findAll(String search, int page, int size);
 

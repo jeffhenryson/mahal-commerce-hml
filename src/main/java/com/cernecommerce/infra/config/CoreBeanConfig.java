@@ -964,6 +964,9 @@ class CoreBeanConfig {
             com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
             com.cernecommerce.core.ports.out.crm.FichaClienteQuery fichaClienteQuery,
             com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentoSalvoUseCase,
+            com.cernecommerce.core.ports.in.MetricasClienteUseCase metricasClienteUseCase,
+            com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidadesQuery,
+            com.cernecommerce.core.ports.out.crm.ContatoRepository contatoRepository,
             SystemConfigPort systemConfigPort) {
         CrmService service = new CrmService(customerRepository, customerNoteRepository, stageTransitionRepository,
                 tagRepository, customerTagRepository, campaignAutomationRepository, campaignLogRepository, emailPort,
@@ -972,6 +975,9 @@ class CoreBeanConfig {
         service.setClienteLista(clienteListaQuery, systemConfigPort);
         service.setFichaCliente(fichaClienteQuery);
         service.setSegmentosSalvos(segmentoSalvoUseCase);
+        service.setMetricasCliente(metricasClienteUseCase);
+        service.setOportunidades(oportunidadesQuery);
+        service.setContatos(contatoRepository);
         service.setNoteAttachmentStorage(customerNoteAttachmentStoragePort);
         return service;
     }
@@ -987,11 +993,74 @@ class CoreBeanConfig {
             com.cernecommerce.core.ports.out.salao.SalaoAutoatendimentoRepository salaoAutoatendimentoRepository,
             CentralPedidosConfigRepository centralPedidosConfigRepository,
             CustomerReceivableRepository customerReceivableRepository,
-            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
-        return new com.cernecommerce.core.service.CustomerDeletionService(customerRepository, customerTagRepository,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase,
+            com.cernecommerce.core.ports.out.crm.MetricasClienteRepository metricasClienteRepository,
+            com.cernecommerce.core.ports.out.crm.ContatoRepository contatoRepository) {
+        var service = new com.cernecommerce.core.service.CustomerDeletionService(customerRepository, customerTagRepository,
                 customerNoteRepository, customerNoteAttachmentStoragePort, cashbackEntryRepository, cashbackUseCase,
                 comandaRepository, salaoAutoatendimentoRepository, centralPedidosConfigRepository,
                 customerReceivableRepository, clienteAtencaoUseCase, Clock.systemUTC());
+        service.setMetricasCliente(metricasClienteRepository);
+        service.setContatos(contatoRepository);
+        return service;
+    }
+
+    /** Página de oportunidades do CRM. O menu consulta a toda hora: o painel fica guardado por um minuto. */
+    @Bean
+    com.cernecommerce.core.ports.in.OportunidadeUseCase oportunidadeUseCase(
+            com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidadesQuery,
+            com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
+            SystemConfigPort systemConfigPort,
+            @org.springframework.beans.factory.annotation.Value("${crm.oportunidades.cache-segundos:60}")
+            long cacheSegundos) {
+        return new com.cernecommerce.core.service.OportunidadeService(oportunidadesQuery, clienteListaQuery,
+                systemConfigPort, Clock.systemUTC(), java.time.Duration.ofSeconds(cacheSegundos));
+    }
+
+    /** V244 — contatos com clientes. */
+    @Bean
+    com.cernecommerce.core.ports.in.ContatoUseCase contatoUseCase(
+            com.cernecommerce.core.ports.out.crm.ContatoRepository contatoRepository,
+            com.cernecommerce.core.ports.in.RetornoContatoUseCase retornoContatoUseCase,
+            CustomerRepository customerRepository,
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase,
+            SystemConfigPort systemConfigPort,
+            com.cernecommerce.core.ports.in.OportunidadeConfigUseCase oportunidadeConfigUseCase,
+            CashbackUseCase cashbackUseCase, WhatsappIntegrationUseCase whatsappIntegrationUseCase,
+            WhatsappPort whatsappPort, com.cernecommerce.core.ports.out.crm.ClienteListaQuery clienteListaQuery,
+            com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidadesQuery,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        return new com.cernecommerce.core.service.ContatoService(contatoRepository, retornoContatoUseCase,
+                customerRepository, clienteAtencaoUseCase, systemConfigPort, oportunidadeConfigUseCase, cashbackUseCase,
+                new com.cernecommerce.core.service.EnvioModeloWhatsapp(whatsappIntegrationUseCase, whatsappPort,
+                        clienteListaQuery, oportunidadesQuery, systemConfigPort),
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager),
+                Clock.systemUTC());
+    }
+
+    /** V245 — limites, textos e presente das oportunidades. */
+    @Bean
+    com.cernecommerce.core.ports.in.OportunidadeConfigUseCase oportunidadeConfigUseCase(
+            SystemConfigPort systemConfigPort,
+            com.cernecommerce.core.ports.out.crm.ModeloMensagemRepository modeloMensagemRepository) {
+        return new com.cernecommerce.core.service.OportunidadeConfigService(systemConfigPort, modeloMensagemRepository,
+                Clock.systemUTC());
+    }
+
+    @Bean
+    com.cernecommerce.core.ports.in.RetornoContatoUseCase retornoContatoUseCase(
+            com.cernecommerce.core.ports.out.crm.ContatoRepository contatoRepository, SystemConfigPort systemConfigPort) {
+        return new com.cernecommerce.core.service.RetornoContatoService(contatoRepository, systemConfigPort,
+                Clock.systemUTC());
+    }
+
+    /** V242 — RFM e ritmo de compra dos clientes. */
+    @Bean
+    com.cernecommerce.core.ports.in.MetricasClienteUseCase metricasClienteUseCase(
+            com.cernecommerce.core.ports.out.crm.MetricasClienteRepository metricasClienteRepository,
+            CustomerRepository customerRepository) {
+        return new com.cernecommerce.core.service.MetricasClienteService(metricasClienteRepository,
+                customerRepository, Clock.systemUTC());
     }
 
     /** V241 — mescla de clientes duplicados. */
@@ -1004,11 +1073,14 @@ class CoreBeanConfig {
             CashbackEntryRepository cashbackEntryRepository,
             com.cernecommerce.core.ports.in.ReceivableUseCase receivableUseCase, ComandaRepository comandaRepository,
             com.cernecommerce.core.ports.out.salao.SalaoAutoatendimentoRepository salaoAutoatendimentoRepository,
-            CentralPedidosConfigRepository centralPedidosConfigRepository) {
-        return new com.cernecommerce.core.service.MesclaClientesService(mesclaClientesRepository, customerRepository,
+            CentralPedidosConfigRepository centralPedidosConfigRepository,
+            com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho metricasClienteGatilho) {
+        var service = new com.cernecommerce.core.service.MesclaClientesService(mesclaClientesRepository, customerRepository,
                 customerTagRepository, customerInsightsRepository, clienteAtencaoRepository, cashbackEntryRepository,
                 receivableUseCase, comandaRepository, salaoAutoatendimentoRepository, centralPedidosConfigRepository,
                 Clock.systemUTC());
+        service.setMetricasCliente(metricasClienteGatilho);
+        return service;
     }
 
     /** V183 — anexos de nota do CRM: disco local privado, servidos só pela API (podem ser documentos do cliente). */
@@ -1037,12 +1109,14 @@ class CoreBeanConfig {
             WhatsappIntegrationUseCase whatsappIntegrationUseCase,
             AutomationPlatformIntegrationUseCase automationPlatformIntegrationUseCase,
             com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentoSalvoUseCase,
-            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase) {
+            com.cernecommerce.core.ports.in.ClienteAtencaoUseCase clienteAtencaoUseCase,
+            com.cernecommerce.core.ports.in.RetornoContatoUseCase retornoContatoUseCase) {
         AutomationDispatchService service = new AutomationDispatchService(campaignAutomationRepository, campaignLogRepository, customerRepository,
                 customerTagRepository, cashbackUseCase, orderRepository, campaignWebhookPort, whatsappPort,
                 whatsappIntegrationUseCase, automationPlatformIntegrationUseCase, new CampaignTemplateRenderer(),
                 clienteAtencaoUseCase);
         service.setSegmentosSalvos(segmentoSalvoUseCase);
+        service.setContatos(retornoContatoUseCase);
         return service;
     }
 

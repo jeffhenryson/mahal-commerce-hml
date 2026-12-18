@@ -55,6 +55,7 @@ class MesclaClientesIT {
     @Autowired WebApplicationContext context;
     @Autowired CustomerRepository customers;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.cernecommerce.core.ports.in.MetricasClienteUseCase metricas;
     @PersistenceContext EntityManager em;
 
     private final Timestamp ontem = Timestamp.from(Instant.now().minus(Duration.ofDays(1)));
@@ -217,6 +218,8 @@ class MesclaClientesIT {
     @Test
     void mescla_moveTudo_somaOsSaldos_eAOrigemApontaParaQuemFicou() throws Exception {
         historico();
+        metricas.recalcular(origem);
+        assertThat(contar("customer_segment_history WHERE customer_id = ?", origem)).isEqualTo(1);
 
         mesclar(destino, origem, "{\"nome\":\"ORIGEM\"}", TUDO).andExpect(status().isOk())
                 .andExpect(jsonPath("$.customerId").value(destino))
@@ -251,6 +254,27 @@ class MesclaClientesIT {
                 .andExpect(jsonPath("$.mergedInto").value(destino));
         como(get("/crm/customers/999999999"), TUDO).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.mergedInto").doesNotExist());
+    }
+
+    /** Um presente por ano: o registro repetido da origem sai, e os dois créditos ficam no extrato. */
+    @Test
+    void mescla_presenteDeAniversario_naoRepeteOAno() throws Exception {
+        presente(destino, 2026);
+        presente(origem, 2026);
+        presente(origem, 2025);
+
+        mesclar(destino, origem, "{\"nome\":\"ORIGEM\"}", TUDO).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForList("SELECT ano FROM customer_birthday_gift WHERE customer_id = ? ORDER BY ano",
+                Integer.class, destino)).containsExactly(2025, 2026);
+        assertThat(contar("cashback_entry WHERE customer_id = ?", destino)).isEqualTo(3);
+    }
+
+    private void presente(Long cliente, int ano) {
+        cashback(cliente, "10.00");
+        jdbc.update("INSERT INTO customer_birthday_gift (customer_id, ano, entry_id, criado_em)"
+                + " VALUES (?, ?, (SELECT MAX(id) FROM cashback_entry WHERE customer_id = ?), ?)", cliente, ano, cliente,
+                ontem);
     }
 
     /** A versão sobe, para a gravação de um pedido lido antes da mescla falhar em vez de devolvê-lo à origem. */

@@ -69,7 +69,7 @@ class ShopControllerTest {
 
     @Test
     void register_valid_returns_201_withCustomerIdAndEmail() throws Exception {
-        when(shopUseCase.registerCustomer("Maria", "maria@x.com", "11999990000", "S3nha@forte"))
+        when(shopUseCase.registerCustomer("Maria", "maria@x.com", "11999990000", "S3nha@forte", null))
                 .thenReturn(new ShopUseCase.CustomerRegistration(customer(), customerUser()));
 
         mockMvc.perform(post("/shop/register")
@@ -109,7 +109,7 @@ class ShopControllerTest {
 
     @Test
     void register_duplicateEmail_returns_409() throws Exception {
-        when(shopUseCase.registerCustomer(anyString(), eq("maria@x.com"), any(), anyString()))
+        when(shopUseCase.registerCustomer(anyString(), eq("maria@x.com"), any(), anyString(), any()))
                 .thenThrow(new DuplicateCustomerEmailException("maria@x.com"));
 
         mockMvc.perform(post("/shop/register")

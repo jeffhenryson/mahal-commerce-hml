@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.model.PageResult;
 import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
 import com.cernecommerce.core.domain.model.crm.DetectorDuplicados;
+import com.cernecommerce.core.domain.model.crm.LimitesOportunidade;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -35,7 +36,13 @@ public interface ClienteListaQuery {
     /**
      * @param limiteBalcao limite do "Marcar" no balcão para quem não tem o próprio
      * @param limiteMesa   o mesmo, na mesa
+     * @param limites      das regras de oportunidade
      */
-    record Consulta(CustomerFilter filtro, Instant agora, BigDecimal limiteBalcao, BigDecimal limiteMesa) {
+    record Consulta(CustomerFilter filtro, Instant agora, BigDecimal limiteBalcao, BigDecimal limiteMesa,
+            LimitesOportunidade limites) {
+
+        public Consulta(CustomerFilter filtro, Instant agora, BigDecimal limiteBalcao, BigDecimal limiteMesa) {
+            this(filtro, agora, limiteBalcao, limiteMesa, LimitesOportunidade.PADRAO);
+        }
     }
 }

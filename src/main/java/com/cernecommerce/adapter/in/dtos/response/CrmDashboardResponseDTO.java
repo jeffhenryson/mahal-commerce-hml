@@ -24,4 +24,8 @@ public class CrmDashboardResponseDTO {
     @io.swagger.v3.oas.annotations.media.Schema(description = "Pendência 8 — saldo de cashback disponível da base "
             + "inteira: o que a loja deve aos clientes.")
     private BigDecimal cashbackEmAberto;
+
+    @io.swagger.v3.oas.annotations.media.Schema(description = "V242 — clientes por segmento RFM, todos os nove, com "
+            + "zeros. Ao lado de porSegmento, que não muda.")
+    private Map<com.cernecommerce.core.domain.model.crm.SegmentoRfm, Long> porSegmentoRfm;
 }

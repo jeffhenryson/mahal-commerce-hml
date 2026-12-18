@@ -58,4 +58,33 @@ class CampoMesclaTest {
 
         assertThat(CampoMescla.conflitos(destino, origem)).containsExactly(CampoMescla.NOME);
     }
+
+    /** V244 — quem pediu para não receber em um dos cadastros continua sem receber. */
+    @Test
+    void naoAceitarMensagens_venceDosDoisLados() {
+        Customer aceita = cliente(1L, "Ana", "83999990000", null, null, ANTES);
+        Customer naoAceita = cliente(2L, "Ana", "83999990000", null, null, ANTES).withAceitaMensagens(false);
+
+        assertThat(CampoMescla.juntar(aceita, naoAceita, Map.of()).aceitaMensagens()).isFalse();
+        assertThat(CampoMescla.juntar(naoAceita, aceita, Map.of()).aceitaMensagens()).isFalse();
+        assertThat(CampoMescla.juntar(aceita, aceita, Map.of()).aceitaMensagens()).isTrue();
+    }
+
+    /** V243 — "12/03" e "12/03/1990" são a mesma pessoa: fica a data completa, sem perguntar. */
+    @Test
+    void aniversarioSemAno_completaComOAno_eSoConflitaComOutroDia() {
+        Customer semAno = cliente(1L, "Ana", "83999990000", null, null, ANTES)
+                .withAniversario(java.time.MonthDay.of(3, 12));
+        Customer comAno = cliente(2L, "Ana", "83999990000", null, null, ANTES)
+                .withDataNascimento(LocalDate.parse("1990-03-12"));
+        Customer outroDia = comAno.withDataNascimento(LocalDate.parse("1990-05-10"));
+
+        assertThat(CampoMescla.conflitos(semAno, comAno)).isEmpty();
+        assertThat(CampoMescla.juntar(semAno, comAno, Map.of()).dataNascimento()).isEqualTo("1990-03-12");
+        assertThat(CampoMescla.conflitos(semAno, outroDia)).containsExactly(CampoMescla.DATA_NASCIMENTO);
+        assertThat(CampoMescla.DATA_NASCIMENTO.valor(semAno)).isEqualTo("12/03");
+        Customer junto = CampoMescla.juntar(semAno, outroDia, Map.of());
+        assertThat(junto.dataNascimento()).isNull();
+        assertThat(junto.aniversario()).isEqualTo(java.time.MonthDay.of(3, 12));
+    }
 }

@@ -47,6 +47,13 @@ public class CustomerRequest {
             + "ainda não tem data — nunca sobrescreve.", example = "1990-05-17")
     private LocalDate dataNascimento;
 
+    @Schema(description = "V243 — dia do aniversário sem o ano, junto com `aniversarioMes`. Com `dataNascimento`, precisa "
+            + "ser o dela. No PUT, omitido mantém o gravado; no lead, só completa quem não tem.", example = "12")
+    private Integer aniversarioDia;
+
+    @Schema(example = "3")
+    private Integer aniversarioMes;
+
     @Size(max = 100)
     @Schema(description = "V183 — cidade. No PUT, ausente mantém a gravada e \"\" apaga.", example = "Fortaleza")
     private String cidade;
@@ -55,4 +62,8 @@ public class CustomerRequest {
     @jakarta.validation.constraints.Pattern(regexp = "^$|^https?://.+", message = "avatarUrl deve ser uma URL http(s)")
     @Schema(description = "V183 — URL da foto. No PUT, ausente mantém a gravada e \"\" apaga.")
     private String avatarUrl;
+
+    @Schema(description = "V244 — false: fora dos contatos do CRM e das automações de marketing. No PUT, ausente mantém o "
+            + "gravado; no cadastro, vale true. O lead ignora.")
+    private Boolean aceitaMensagens;
 }

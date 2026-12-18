@@ -19,6 +19,7 @@ import com.cernecommerce.core.domain.model.recebivel.ReceivablePayment;
 import com.cernecommerce.core.domain.model.recebivel.ReceivablePaymentBatch;
 import com.cernecommerce.core.domain.model.recebivel.ReceivablePaymentBatchReversal;
 import com.cernecommerce.core.domain.model.recebivel.ReceivableStatus;
+import com.cernecommerce.core.ports.out.crm.MetricasClienteGatilho;
 import com.cernecommerce.core.ports.out.recebivel.CustomerReceivableRepository;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
@@ -52,15 +53,18 @@ public class CustomerReceivableRepositoryImpl implements CustomerReceivableRepos
     private final ReceivablePaymentJpaRepository paymentJpa;
     private final ReceivablePaymentBatchJpaRepository batchJpa;
     private final ReceivablePaymentBatchReversalJpaRepository reversalJpa;
+    private final MetricasClienteGatilho gatilho;
 
     public CustomerReceivableRepositoryImpl(CustomerReceivableJpaRepository receivableJpa,
             ReceivableItemJpaRepository itemJpa, ReceivablePaymentJpaRepository paymentJpa,
-            ReceivablePaymentBatchJpaRepository batchJpa, ReceivablePaymentBatchReversalJpaRepository reversalJpa) {
+            ReceivablePaymentBatchJpaRepository batchJpa, ReceivablePaymentBatchReversalJpaRepository reversalJpa,
+            MetricasClienteGatilho gatilho) {
         this.receivableJpa = receivableJpa;
         this.itemJpa = itemJpa;
         this.paymentJpa = paymentJpa;
         this.batchJpa = batchJpa;
         this.reversalJpa = reversalJpa;
+        this.gatilho = gatilho;
     }
 
     @Override
@@ -246,12 +250,15 @@ public class CustomerReceivableRepositoryImpl implements CustomerReceivableRepos
 
     @Override
     public ReceivablePaymentBatchReversal saveBatchReversal(ReceivablePaymentBatchReversal r) {
+        // O pagamento do marcado é o retorno do contato sobre fiado vencido.
+        batchJpa.findById(r.batchId()).ifPresent(lote -> gatilho.mudou(lote.getCustomerId()));
         return toDomain(reversalJpa.save(new ReceivablePaymentBatchReversalEntity(r.id(), r.batchId(), r.reason(),
                 r.reversedBy(), r.reversedAt(), r.sessionOpenAtReversal())));
     }
 
     @Override
     public ReceivablePayment savePayment(ReceivablePayment p) {
+        gatilho.mudou(p.customerId());
         return toDomain(paymentJpa.save(new ReceivablePaymentEntity(p.id(), p.receivableId(), p.batchId(),
                 p.customerId(), p.amount(), p.method().name(), p.installments(),
                 p.channel() == null ? null : p.channel().name(), p.provider() == null ? null : p.provider().name(),

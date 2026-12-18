@@ -28,6 +28,12 @@ public class ShopRegisterRequest {
     @Schema(description = "Telefone/contato. Opcional.")
     private String contato;
 
+    @Schema(description = "Dia do aniversário, sem o ano. Opcional, junto com `aniversarioMes`.", example = "12")
+    private Integer aniversarioDia;
+
+    @Schema(example = "3")
+    private Integer aniversarioMes;
+
     @NotBlank
     @Size(min = PasswordPolicy.MIN_LENGTH, max = PasswordPolicy.MAX_LENGTH)
     @Pattern(regexp = PasswordPolicy.COMPLEXITY_REGEXP, message = PasswordPolicy.COMPLEXITY_MESSAGE)

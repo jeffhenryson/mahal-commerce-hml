@@ -46,6 +46,7 @@ public class MesclaClientesJdbc implements MesclaClientesRepository {
             coluna("customer_notes", "customer_id"),
             coluna("customer_stage_transitions", "customer_id"),
             coluna("campaign_log", "customer_id"),
+            coluna("customer_contact", "customer_id"),
             coluna("salao_solicitacao", "customer_id"),
             coluna("salao_mesa_ocupacao", "customer_id"),
             coluna("product_request_entries", "customer_id"),
@@ -55,12 +56,15 @@ public class MesclaClientesJdbc implements MesclaClientesRepository {
             coluna("offline_sale_rejection", "customer_id"));
 
     /**
-     * Colunas com regra própria: tag sem repetir, limite e carrinho apagados, conta bloqueia a mescla, ponteiro da
-     * origem reapontado, e o registro da mescla, que é o único a continuar citando a origem.
+     * Métricas e histórico do RFM são apagados: os do destino são refeitos a partir dos pedidos.
+     *
+     * <p>Colunas com regra própria: tag sem repetir, limite e carrinho apagados, conta bloqueia a mescla, ponteiro da
+     * origem reapontado, presente de aniversário sem repetir o ano, e o registro da mescla, que é o único a continuar citando a origem.</p>
      */
     static final Set<String> TRATADAS = Set.of("customer_tags.customer_id", "customer_credit_limit.customer_id",
             "cart.customer_id", "users.customer_id", "customers.merged_into_id", "customer_merge.origem_id",
-            "customer_merge.destino_id");
+            "customer_merge.destino_id", "customer_metrics.customer_id", "customer_segment_history.customer_id",
+            "customer_birthday_gift.customer_id");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -128,6 +132,12 @@ public class MesclaClientesJdbc implements MesclaClientesRepository {
                 origemId), origemId);
         jdbc.update("DELETE FROM cart_item WHERE cart_id IN (SELECT id FROM cart WHERE customer_id = ?)", origemId);
         anotar(movidos, "cart", jdbc.update("DELETE FROM cart WHERE customer_id = ?", origemId), origemId);
+        jdbc.update("DELETE FROM customer_segment_history WHERE customer_id = ?", origemId);
+        jdbc.update("DELETE FROM customer_metrics WHERE customer_id = ?", origemId);
+        // Os dois créditos ficam no saldo; só o registro do ano é que não pode repetir.
+        jdbc.update("DELETE FROM customer_birthday_gift WHERE customer_id = ? AND ano IN"
+                + " (SELECT d.ano FROM customer_birthday_gift d WHERE d.customer_id = ?)", origemId, destinoId);
+        jdbc.update("UPDATE customer_birthday_gift SET customer_id = ? WHERE customer_id = ?", destinoId, origemId);
         em.clear();
         return movidos;
     }

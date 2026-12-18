@@ -21,6 +21,7 @@ import java.time.Instant;
  * {@link CashbackEntryType#REVERSED}/{@link CashbackEntryType#EXPIRED} (negativos, com
  * {@code availableAt == createdAt} porque um débito tem que valer imediatamente).</p>
  *
+ * @param orderId nulo só no presente de aniversário (V245) e no estorno ou na expiração dele.
  * @param orderItemId item de origem do ganho; {@code null} para lançamentos que não nascem de um
  *        item específico (ex.: ajuste manual, quando essa fatia existir).
  * @param availableAt instante a partir do qual o valor entra no saldo disponível. Para
@@ -33,7 +34,7 @@ import java.time.Instant;
  *        {@link CashbackEntryType#REDEEMED} — o resgate consome vários ganhos, e o vínculo com
  *        eles mora em {@link CashbackRedemptionAllocation}.
  * @param reason motivo de um lançamento fora do fluxo normal do programa (V206); {@code null} no
- *        fluxo normal. Hoje só {@link #REASON_CUSTOMER_DELETED}.
+ *        fluxo normal. {@link #REASON_CUSTOMER_DELETED} ou {@link #REASON_BIRTHDAY_GIFT}.
  * @param revokeReason V232 — texto livre que o admin escreveu ao revogar o ganho; {@code null} fora da
  *        revogação manual. Não se mistura com {@code reason}, que só guarda códigos do sistema.
  */
@@ -43,6 +44,9 @@ public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderIt
 
     /** V206 — o saldo foi zerado porque o perfil do cliente foi excluído (anonimização LGPD). */
     public static final String REASON_CUSTOMER_DELETED = "CUSTOMER_DELETED";
+
+    /** V245 — presente de aniversário, sem pedido. O estorno e a expiração dele levam o mesmo motivo. */
+    public static final String REASON_BIRTHDAY_GIFT = "BIRTHDAY_GIFT";
 
     /** Lançamento com o motivo de sistema (V206) e sem motivo de revogação. */
     public CashbackEntry(Long id, Long customerId, Long orderId, Long orderItemId,
@@ -96,6 +100,12 @@ public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderIt
                 amount, availableAt, expiresAt, null, createdAt);
     }
 
+    /** V245 — presente de aniversário: liberado na hora, vence em {@code validadeDias}. */
+    public static CashbackEntry birthdayGift(Long customerId, BigDecimal amount, Instant at, int validadeDias) {
+        return earned(customerId, null, null, amount, at, at, at.plus(validadeDias, java.time.temporal.ChronoUnit.DAYS))
+                .withReason(REASON_BIRTHDAY_GIFT);
+    }
+
     /**
      * Expira uma entrada {@link CashbackEntryType#EARNED} não resgatada: lançamento negativo,
      * disponível imediatamente, referenciando a entrada original.
@@ -117,7 +127,7 @@ public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderIt
         }
         return new CashbackEntry(null, original.customerId(), original.orderId(),
                 original.orderItemId(), CashbackEntryType.EXPIRED, remaining.negate(),
-                expiredAt, null, original.id(), expiredAt);
+                expiredAt, null, original.id(), expiredAt, original.reason());
     }
 
     /**
@@ -163,7 +173,7 @@ public record CashbackEntry(Long id, Long customerId, Long orderId, Long orderIt
         Instant availableAt = original.availableAt().isAfter(reversedAt) ? original.availableAt() : reversedAt;
         return new CashbackEntry(null, original.customerId(), original.orderId(),
                 original.orderItemId(), CashbackEntryType.REVERSED, original.amount().negate(),
-                availableAt, null, original.id(), reversedAt);
+                availableAt, null, original.id(), reversedAt, original.reason());
     }
 
     /** Reconstitui um lançamento a partir de persistência. */

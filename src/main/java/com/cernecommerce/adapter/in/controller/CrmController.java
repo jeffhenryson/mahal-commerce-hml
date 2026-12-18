@@ -1,6 +1,8 @@
 package com.cernecommerce.adapter.in.controller;
 
+import com.cernecommerce.adapter.in.dtos.request.AniversarioRequest;
 import com.cernecommerce.adapter.in.dtos.request.BulkTagRequest;
+import com.cernecommerce.adapter.in.dtos.request.PedirAniversarioRequest;
 import com.cernecommerce.adapter.in.dtos.request.RevogarCashbackItemRequest;
 import com.cernecommerce.adapter.in.dtos.request.RevogarCashbackPedidoRequest;
 import com.cernecommerce.core.domain.model.crm.CashbackPorMes;
@@ -13,7 +15,10 @@ import com.cernecommerce.core.domain.model.crm.ClienteFiltros;
 import com.cernecommerce.core.domain.model.crm.TagEmLoteResultado;
 import com.cernecommerce.core.domain.model.crm.CustomerStage;
 import com.cernecommerce.core.domain.model.crm.CustomerSummary;
+import com.cernecommerce.core.domain.model.crm.Aniversario;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
+import com.cernecommerce.core.domain.model.crm.FiltroOportunidade;
+import com.cernecommerce.core.domain.model.crm.Oportunidade;
 import com.cernecommerce.adapter.in.converter.CampaignDTOConverter;
 import com.cernecommerce.adapter.in.converter.CashbackDTOConverter;
 import com.cernecommerce.adapter.in.converter.ChannelStatusDTOConverter;
@@ -214,7 +219,8 @@ public class CrmController {
     public ResponseEntity<CustomerResponseDTO> resolveLead(@Valid @RequestBody CustomerRequest request,
             Authentication authentication) {
         LeadResolution resolution = crmUseCase.resolveLead(request.getNome(), request.getContato(),
-                request.getEmail(), request.getCpf(), request.getOrigem(), request.getDataNascimento());
+                request.getEmail(), request.getCpf(), request.getOrigem(), request.getDataNascimento(),
+                Aniversario.de(request.getAniversarioDia(), request.getAniversarioMes()));
         Customer customer = resolution.customer();
         if (!resolution.created()) {
             return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(customer)));
@@ -223,6 +229,52 @@ public class CrmController {
                 authentication.getName(), Map.of("customerId", String.valueOf(customer.id()))));
         return ResponseEntity.created(URI.create("/crm/customers/" + customer.id()))
                 .body(converter.toResponse(customer));
+    }
+
+    @Operation(summary = "Completa o aniversário de quem não tem (V243)", description = "Dia e mês, sem o ano. 29/02 vale.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Gravado", content = @Content(schema = @Schema(implementation = CustomerResponseDTO.class))),
+            @ApiResponse(responseCode = "400", description = "Dia que não existe", content = @Content),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado", content = @Content),
+            @ApiResponse(responseCode = "409", description = "BIRTHDAY_ALREADY_SET — já tem aniversário", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/customers/{id}/aniversario")
+    @PreAuthorize("hasAnyAuthority('CRM_CUSTOMER_MANAGE', 'CRM_LEAD_CREATE')")
+    public ResponseEntity<CustomerResponseDTO> completarAniversario(@PathVariable Long id,
+            @Valid @RequestBody AniversarioRequest request, Authentication authentication) {
+        Customer updated = crmUseCase.completarAniversario(id, Aniversario.de(request.dia(), request.mes()));
+        publisher.publishEvent(AuditEvent.of(EventType.CUSTOMER_UPDATED,
+                authentication.getName(), Map.of("customerId", String.valueOf(id))));
+        return ResponseEntity.ok(atencaoEnricher.cliente(converter.toResponse(updated)));
+    }
+
+    @Operation(summary = "Não perguntar o aniversário por 30 dias (V243)",
+            description = "Sem efeito em quem já tem aniversário.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Adiado"),
+            @ApiResponse(responseCode = "404", description = "Cliente não encontrado", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/customers/{id}/aniversario/adiar")
+    @PreAuthorize("hasAnyAuthority('CRM_CUSTOMER_MANAGE', 'CRM_LEAD_CREATE')")
+    public ResponseEntity<Void> adiarPerguntaDeAniversario(@PathVariable Long id) {
+        crmUseCase.adiarPerguntaDeAniversario(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "Perguntar o aniversário no próximo atendimento (V243)",
+            description = "Limpa o adiamento de até 500 clientes. Quem não existe é ignorado.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "OK"),
+            @ApiResponse(responseCode = "400", description = "Lista vazia ou com mais de 500", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Sem permissão", content = @Content)
+    })
+    @PostMapping("/customers/aniversario/pedir")
+    @PreAuthorize("hasAuthority('CRM_CUSTOMER_MANAGE')")
+    public ResponseEntity<Void> pedirAniversario(@Valid @RequestBody PedirAniversarioRequest request) {
+        crmUseCase.perguntarAniversarioJa(request.customerIds());
+        return ResponseEntity.noContent().build();
     }
 
     @Operation(summary = "Busca um cliente por CPF, email ou contato — o \"CPF na nota?\" do balcão",
@@ -378,8 +430,8 @@ public class CrmController {
                     + "(`?estagio=NOVO_LEAD&estagio=QUALIFICADO`): OU dentro do mesmo campo, E entre campos. "
                     + "`origem` compara sem caixa. `sort` = nome|email|cadastradoEm|estagio|ultimaCompraEm|"
                     + "pedidosCount|ltv|ticketMedio|openBalance|overdueBalance|cashback|cashbackExpiraEm|"
-                    + "frequenciaDias|cidade|aniversario, `direction` = ASC|DESC (padrão cadastradoEm DESC); nulos no "
-                    + "fim nos dois sentidos e o id desempata. `totalElements` já filtrado. Cada linha traz ltv, "
+                    + "frequenciaDias|cidade|aniversario|proximaCompraEsperada, `direction` = ASC|DESC (padrão "
+                    + "cadastradoEm DESC); nulos no fim nos dois sentidos e o id desempata. `totalElements` já filtrado. Cada linha traz ltv, "
                     + "pedidosCount, ticketMedio, ultimaCompraEm, cashback e tags reais, montados em lote. `atencao` "
                     + "(OBSERVAR|SUSPEITO|CONFIRMADO, repetível) filtra os clientes \"de olho\"; sem "
                     + "CRM_CUSTOMER_ATENCAO_READ ou _MANAGE é ignorado. CRM-F015: filtro, ordem e campos de fiado pedem "
@@ -407,11 +459,19 @@ public class CrmController {
             @io.swagger.v3.oas.annotations.Parameter(description = "Segmento salvo: os critérios dele somam por E aos "
                     + "demais filtros. Não existe: 400 INVALID_FILTER")
             @RequestParam(required = false) Long segmentoSalvoId,
+            @io.swagger.v3.oas.annotations.Parameter(description = "aniversariantes, primeira-compra, resgatar, "
+                    + "atrasados, maiores-compradores, quase-vip, cashback-parado, fiado-vencido ou nunca-compraram. "
+                    + "Soma por E aos demais filtros e traz o bloco `oportunidade`; sem `sort`, vale a ordem dela")
+            @RequestParam(required = false) String oportunidade,
+            @io.swagger.v3.oas.annotations.Parameter(description = "Só com oportunidade=aniversariantes: HOJE, 7D ou "
+                    + "MES (padrão)")
+            @RequestParam(required = false) String aniversario,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
         CustomerFilter filter = permitido(filter(search, estagio, segmento, origem, tagId, sort, direction)
-                .comAtencao(atencao).comCriterios(ClienteFiltroParser.parse(criterios)), authentication);
+                .comAtencao(atencao).comCriterios(ClienteFiltroParser.parse(criterios))
+                .comOportunidade(FiltroOportunidade.de(oportunidade, aniversario, sort)), authentication);
         filter = doSegmento(filter, segmentoSalvoId, authentication);
         boolean verFiado = verFiado(authentication);
         boolean verCashback = verCashback(authentication);
@@ -478,12 +538,20 @@ public class CrmController {
         if (!verFiado(authentication)) {
             out = out.comCriterios(out.criterios().semFiado());
             out = CustomerFilter.SORT_FIADO.contains(out.sort()) ? out.comOrdemPadrao() : out;
+            out = semOportunidade(out, Oportunidade.FIADO_VENCIDO);
         }
         if (!verCashback(authentication)) {
             out = out.comCriterios(out.criterios().semCashback());
             out = CustomerFilter.SORT_CASHBACK.contains(out.sort()) ? out.comOrdemPadrao() : out;
+            out = semOportunidade(out, Oportunidade.CASHBACK_PARADO);
         }
         return out;
+    }
+
+    /** Ignorar esta devolveria a base inteira numa tela feita para mandar mensagem: sem a permissão, vem vazia. */
+    private static CustomerFilter semOportunidade(CustomerFilter filter, Oportunidade proibida) {
+        return filter.oportunidade() != null && filter.oportunidade().tipo() == proibida
+                ? filter.comCriterios(filter.criterios().comIds(List.of())) : filter;
     }
 
     private com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos;
@@ -529,7 +597,8 @@ public class CrmController {
     }
 
     private static CrmUseCase.CustomerExtras extras(CustomerRequest request) {
-        return new CrmUseCase.CustomerExtras(request.getCidade(), request.getAvatarUrl());
+        return new CrmUseCase.CustomerExtras(request.getCidade(), request.getAvatarUrl(),
+                Aniversario.de(request.getAniversarioDia(), request.getAniversarioMes()), request.getAceitaMensagens());
     }
 
     @Operation(summary = "Exporta a listagem de clientes em CSV — não paginado, mesmos filtros e ordem de listCustomers",
@@ -550,12 +619,16 @@ public class CrmController {
             @RequestParam(required = false) String direction,
             @org.springdoc.core.annotations.ParameterObject ClienteListaParams criterios,
             @RequestParam(required = false) Long segmentoSalvoId,
+            @RequestParam(required = false) String oportunidade,
+            @RequestParam(required = false) String aniversario,
             @RequestParam(required = false) List<String> ids,
             Authentication authentication) {
         List<Customer> customers = crmUseCase.listCustomersForExport(doSegmento(permitido(
                 filter(search, estagio, segmento, origem, tagId, sort, direction).comAtencao(atencao)
                         .comCriterios(ClienteFiltroParser.parse(criterios)
-                                .comIds(ClienteFiltroParser.idsDoExport(ids))), authentication), segmentoSalvoId,
+                                .comIds(ClienteFiltroParser.idsDoExport(ids)))
+                        .comOportunidade(FiltroOportunidade.de(oportunidade, aniversario, sort)), authentication),
+                segmentoSalvoId,
                 authentication));
         String csv = csvConverter.toCsv(customers);
         byte[] body = withUtf8Bom(csv);
@@ -913,6 +986,7 @@ public class CrmController {
         response.setPorSegmento(overview.porSegmento());
         response.setPorEstagio(overview.porEstagio());
         response.setCashbackEmAberto(overview.cashbackEmAberto());
+        response.setPorSegmentoRfm(overview.porSegmentoRfm());
         return ResponseEntity.ok(response);
     }
 

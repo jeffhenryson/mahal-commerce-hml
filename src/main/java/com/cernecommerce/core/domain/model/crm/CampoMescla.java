@@ -1,7 +1,9 @@
 package com.cernecommerce.core.domain.model.crm;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -9,6 +11,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * Campos do cadastro que a mescla de clientes junta. A regra é uma só: vale o lado escolhido (o destino, sem
@@ -20,7 +23,7 @@ public enum CampoMescla {
     EMAIL("email", Customer::email, CustomerIdentifiers::normalizeEmailForMatch),
     CPF("cpf", Customer::cpf, CustomerIdentifiers::digitsOrNull),
     ORIGEM("origem", Customer::origem, UnaryOperator.identity()),
-    DATA_NASCIMENTO("dataNascimento", c -> c.dataNascimento() == null ? null : c.dataNascimento().toString(),
+    DATA_NASCIMENTO("dataNascimento", CampoMescla::nascimento,
             UnaryOperator.identity()),
     CIDADE("cidade", Customer::cidade, v -> v.toLowerCase(Locale.ROOT)),
     AVATAR_URL("avatarUrl", Customer::avatarUrl, UnaryOperator.identity());
@@ -52,6 +55,13 @@ public enum CampoMescla {
 
     /** Os dois têm o campo e ele não é o mesmo (telefone só pelos dígitos, e-mail e cidade sem caixa). */
     public boolean conflita(Customer destino, Customer origem) {
+        if (this == DATA_NASCIMENTO) {
+            // "12/03" e "12/03/1990" não brigam: o segundo só completa o primeiro.
+            return destino.aniversario() != null && origem.aniversario() != null
+                    && (!destino.aniversario().equals(origem.aniversario()) || destino.dataNascimento() != null
+                            && origem.dataNascimento() != null
+                            && !destino.dataNascimento().equals(origem.dataNascimento()));
+        }
         String d = valor(destino);
         String o = valor(origem);
         return d != null && o != null && !Objects.equals(comparavel.apply(d), comparavel.apply(o));
@@ -73,9 +83,28 @@ public enum CampoMescla {
         Instant cadastro = origem.cadastradoEm() != null && (destino.cadastradoEm() == null
                 || origem.cadastradoEm().isBefore(destino.cadastradoEm())) ? origem.cadastradoEm()
                 : destino.cadastradoEm();
-        return Customer.of(destino.id(), fonte.apply(NOME).nome(), fonte.apply(CONTATO).contato(),
+        Customer nascimento = fonte.apply(DATA_NASCIMENTO);
+        if (nascimento.dataNascimento() == null && !DATA_NASCIMENTO.conflita(destino, origem)) {
+            nascimento = origem.dataNascimento() != null ? origem : destino.dataNascimento() != null ? destino
+                    : nascimento;
+        }
+        LocalDate adiada = Stream.of(destino, origem).map(Customer::perguntarAniversarioApos)
+                .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+        return new Customer(destino.id(), fonte.apply(NOME).nome(), fonte.apply(CONTATO).contato(),
                 fonte.apply(EMAIL).email(), fonte.apply(CPF).cpf(), fonte.apply(ORIGEM).origem(), cadastro,
-                destino.estagio(), fonte.apply(DATA_NASCIMENTO).dataNascimento(), fonte.apply(CIDADE).cidade(),
-                fonte.apply(AVATAR_URL).avatarUrl(), destino.segmento(), destino.segmentoManual());
+                destino.estagio(), nascimento.dataNascimento(), fonte.apply(CIDADE).cidade(),
+                fonte.apply(AVATAR_URL).avatarUrl(), destino.segmento(), destino.segmentoManual(), null,
+                nascimento.aniversario(), adiada,
+                // Quem pediu para não receber em um dos cadastros não volta a receber.
+                destino.aceitaMensagens() && origem.aceitaMensagens());
+    }
+
+    /** A data completa ou, sem o ano, {@code dd/MM}. */
+    private static String nascimento(Customer c) {
+        if (c.dataNascimento() != null) {
+            return c.dataNascimento().toString();
+        }
+        return c.aniversario() == null ? null
+                : "%02d/%02d".formatted(c.aniversario().getDayOfMonth(), c.aniversario().getMonthValue());
     }
 }

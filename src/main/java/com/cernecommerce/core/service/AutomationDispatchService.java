@@ -133,7 +133,7 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
         // V231 — cliente "de olho" não recebe campanha (crm.atencao.excluir-de-campanhas).
         Set<Long> foraDeCampanhas = clienteAtencao.foraDeCampanhas();
         return publico(automation).stream()
-                .filter(customer -> !foraDeCampanhas.contains(customer.id()))
+                .filter(customer -> customer.aceitaMensagens() && !foraDeCampanhas.contains(customer.id()))
                 .map(customer -> {
                     if (legacyWithoutWebhook) {
                         // Formato legado: sem webhook não há envio, só o registro.
@@ -141,10 +141,31 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
                     }
                     AutomationDispatchOutcome outcome = deliver(automation, new AutomationDispatchContext(automation.gatilho().name(),
                             clienteOf(customer), null, Map.of(), false));
+                    registrarContato(outcome, customer.id());
                     return logRepository.save(new CampaignLogEntry(null, automation.id(), customer.id(),
                             outcome.status(), Instant.now(), null, outcome.error(), null));
                 })
                 .toList();
+    }
+
+    private com.cernecommerce.core.ports.in.RetornoContatoUseCase contatos;
+
+    /** V244 — a mensagem de marketing conta como contato. Nulo só nos testes. */
+    public void setContatos(com.cernecommerce.core.ports.in.RetornoContatoUseCase contatos) {
+        this.contatos = contatos;
+    }
+
+    /** Só marketing: se a confirmação de pedido contasse, toda compra deixaria o cliente "contatado". */
+    private void registrarContato(AutomationDispatchOutcome outcome, Long customerId) {
+        if (contatos == null || customerId == null || outcome.status() != CampaignDispatchStatus.ENVIADO) {
+            return;
+        }
+        try {
+            contatos.registrarAutomacao(customerId);
+        } catch (RuntimeException ex) {
+            // A mensagem já saiu: o disparo não pode constar como falho por isso.
+            log.error("automation.dispatch.contact-failed customerId={}", customerId, ex);
+        }
     }
 
     private com.cernecommerce.core.ports.in.SegmentoSalvoUseCase segmentosSalvos;
@@ -214,8 +235,9 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
         }
         boolean marketing = occurrence.gatilho() == CampaignTrigger.ENTRADA_ESTAGIO
                 || (occurrence.evento() != null && occurrence.evento().isMarketing());
-        if (marketing && customer != null && clienteAtencao.foraDeCampanhas().contains(customer.id())) {
-            log.debug("automation.dispatch.skip reason=customer-attention event={} key={}", occurrence.eventName(),
+        if (marketing && customer != null && (!customer.aceitaMensagens()
+                || clienteAtencao.foraDeCampanhas().contains(customer.id()))) {
+            log.debug("automation.dispatch.skip reason=customer-excluded event={} key={}", occurrence.eventName(),
                     occurrence.key());
             return;
         }
@@ -228,12 +250,12 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
                     && !aceita(automation, customer)) {
                 continue;
             }
-            dispatchOne(automation, occurrence, cliente, context);
+            dispatchOne(automation, occurrence, cliente, context, marketing);
         }
     }
 
     private void dispatchOne(CampaignAutomation automation, AutomationOccurrence occurrence, AutomationRecipient cliente,
-            AutomationDispatchContext context) {
+            AutomationDispatchContext context, boolean marketing) {
         Long customerId = cliente == null ? null : cliente.id();
         String eventKey = eventKey(occurrence, customerId);
         Optional<CampaignLogEntry> claimed = logRepository.claim(
@@ -250,6 +272,9 @@ public class AutomationDispatchService implements AutomationDispatchUseCase {
             outcome = AutomationDispatchOutcome.failed(truncate(ex.getMessage()), null, Map.of());
         }
         logRepository.save(claimed.get().withResult(outcome.status(), outcome.error()));
+        if (marketing) {
+            registrarContato(outcome, customerId);
+        }
         log.info("automation.dispatch automationId={} event={} destino={} status={}", automation.id(),
                 occurrence.eventName(), automation.destino(), outcome.status());
     }

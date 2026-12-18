@@ -133,7 +133,9 @@ public class FichaClienteJdbc implements FichaClienteQuery {
     public List<CashbackPorPedido.Lancamento> cashback(Long customerId, Instant desde) {
         MapSqlParameterSource params = new MapSqlParameterSource("id", customerId);
         String sql = "SELECT e.id, e.type, e.order_id, o.order_number, e.order_item_id, oi.sku, oi.product_name,"
-                + " oi.quantity, e.amount, e.created_at, e.available_at, e.expires_at, e.revoke_reason,"
+                + " oi.quantity, e.amount, e.created_at, e.available_at, e.expires_at,"
+                + " COALESCE(e.revoke_reason, CASE WHEN e.reason = 'BIRTHDAY_GIFT'"
+                + " THEN 'Presente de aniversário' END) AS motivo,"
                 + " CASE WHEN EXISTS (SELECT 1 FROM cashback_entry v WHERE v.reverses_entry_id = e.id)"
                 + " THEN 1 ELSE 0 END AS anulado"
                 + " FROM cashback_entry e"
@@ -149,7 +151,7 @@ public class FichaClienteJdbc implements FichaClienteQuery {
                 rs.getString("order_number"), rs.getObject("order_item_id", Long.class), rs.getString("sku"),
                 rs.getString("product_name"), rs.getBigDecimal("quantity"), rs.getBigDecimal("amount"),
                 instante(rs, "created_at"), instante(rs, "available_at"), instante(rs, "expires_at"),
-                rs.getString("revoke_reason"), rs.getInt("anulado") == 1));
+                rs.getString("motivo"), rs.getInt("anulado") == 1));
     }
 
     @Override
@@ -192,9 +194,11 @@ public class FichaClienteJdbc implements FichaClienteQuery {
                     + " WHERE b.customer_id = :id GROUP BY b.id, b.received_at, b.received_by");
             // Agrupado por pedido e tipo: duas sessões de R$ 0,75 viram uma linha de R$ 1,50.
             case CASHBACK -> List.of(ramo(tipo, "MIN(e.created_at)", "MIN(e.id)", "SUM(e.amount)", "e.order_id",
-                    "o.order_number", NULO_TEXTO, "e.type", NULO_TEXTO, NULO_TEXTO, "COUNT(*)")
+                    "o.order_number", NULO_TEXTO, "e.type", "MIN(e.reason)", NULO_TEXTO, "COUNT(*)")
                     + " FROM cashback_entry e LEFT JOIN sales_order o ON o.id = e.order_id"
-                    + " WHERE e.customer_id = :id GROUP BY e.order_id, e.type, o.order_number");
+                    + " WHERE e.customer_id = :id GROUP BY e.order_id, e.type, o.order_number,"
+                    // Sem pedido (presente), cada lançamento é uma linha.
+                    + " CASE WHEN e.order_id IS NULL THEN e.id END");
             case NOTA -> List.of(ramo(tipo, "n.criado_em", "n.id", NULO_VALOR, NULO_ID, NULO_TEXTO, "n.autor",
                     texto("n.texto"), NULO_TEXTO, NULO_TEXTO, NULO_ID)
                     + " FROM customer_notes n WHERE n.customer_id = :id");
@@ -206,10 +210,15 @@ public class FichaClienteJdbc implements FichaClienteQuery {
                     ramo(tipo, "a.removido_em", "-a.id", NULO_VALOR, NULO_ID, NULO_TEXTO, "a.removido_por",
                             "a.nivel", "a.motivo", texto("a.motivo_remocao"), NULO_ID)
                             + " FROM cliente_atencao a WHERE a.customer_id = :id AND a.removido_em IS NOT NULL");
+            // A chave negativa é a de customer_contact. Os de automação já vêm do campaign_log.
             case MENSAGEM -> List.of(ramo(tipo, "l.disparado_em", "l.id", NULO_VALOR, NULO_ID, NULO_TEXTO,
                     NULO_TEXTO, "ca.nome", "ca.canal", NULO_TEXTO, NULO_ID)
                     + " FROM campaign_log l JOIN campaign_automations ca ON ca.id = l.automation_id"
-                    + " WHERE l.customer_id = :id AND l.status = 'ENVIADO'");
+                    + " WHERE l.customer_id = :id AND l.status = 'ENVIADO'",
+                    ramo(tipo, "k.enviado_em", "-k.id", NULO_VALOR, NULO_ID, NULO_TEXTO, "k.enviado_por",
+                            "k.oportunidade", "k.canal", NULO_TEXTO, NULO_ID)
+                            + " FROM customer_contact k WHERE k.customer_id = :id AND k.desfeito_em IS NULL"
+                            + " AND k.canal <> 'AUTOMACAO'");
         };
     }
 

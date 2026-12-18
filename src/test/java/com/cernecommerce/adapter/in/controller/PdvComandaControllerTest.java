@@ -643,7 +643,7 @@ class PdvComandaControllerTest {
 
     @Test
     void openComanda_withLeadAndNoLabel_usesTheLeadName() throws Exception {
-        when(crmUseCase.resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa")))
+        when(crmUseCase.resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa"), any(), any()))
                 .thenReturn(new LeadResolution(cliente(42L), true));
         when(comandaUseCase.openComanda(eq(1L), eq("Ana"), eq(42L), anyString())).thenReturn(abertaComanda());
 
@@ -681,7 +681,7 @@ class PdvComandaControllerTest {
 
     @Test
     void openComanda_withLead_resolvesCustomerInCrmAndLinksIt() throws Exception {
-        when(crmUseCase.resolveLead(eq("Ana"), eq("(83) 99999-0000"), any(), eq("123.456.789-00"), eq("Mesa")))
+        when(crmUseCase.resolveLead(eq("Ana"), eq("(83) 99999-0000"), any(), eq("123.456.789-00"), eq("Mesa"), any(), any()))
                 .thenReturn(new LeadResolution(cliente(42L), true));
         when(comandaUseCase.openComanda(eq(1L), eq("Mesa 4"), eq(42L), anyString()))
                 .thenReturn(Comanda.of(10L, 1L, "LOJA-01", "Mesa 4", 42L, ComandaStatus.ABERTA,
@@ -712,14 +712,14 @@ class PdvComandaControllerTest {
                                 + "\"contato\":\"83999990000\"}}"))
                 .andExpect(status().isForbidden());
 
-        verify(crmUseCase, never()).resolveLead(any(), any(), any(), any(), any());
+        verify(crmUseCase, never()).resolveLead(any(), any(), any(), any(), any(), any(), any());
         verify(comandaUseCase, never()).openComanda(any(), any(), any(), any());
     }
 
     /** PDV-C038 — a conferência do caixa vem antes da resolução do lead. */
     @Test
     void openComanda_withLead_checksTheSessionBeforeResolvingTheLead() throws Exception {
-        when(crmUseCase.resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa")))
+        when(crmUseCase.resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa"), any(), any()))
                 .thenReturn(new LeadResolution(cliente(42L), true));
         when(comandaUseCase.openComanda(eq(1L), eq("Mesa 4"), eq(42L), anyString()))
                 .thenReturn(Comanda.of(10L, 1L, "LOJA-01", "Mesa 4", 42L, ComandaStatus.ABERTA,
@@ -734,7 +734,7 @@ class PdvComandaControllerTest {
 
         org.mockito.InOrder ordem = org.mockito.Mockito.inOrder(comandaUseCase, crmUseCase);
         ordem.verify(comandaUseCase).requireCanOpenComanda(1L, "atendente");
-        ordem.verify(crmUseCase).resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa"));
+        ordem.verify(crmUseCase).resolveLead(eq("Ana"), any(), any(), any(), eq("Mesa"), any(), any());
     }
 
     @Test
@@ -746,13 +746,13 @@ class PdvComandaControllerTest {
                                 + "\"contato\":\"83999990000\"}}"))
                 .andExpect(status().isForbidden());
 
-        verify(crmUseCase, never()).resolveLead(any(), any(), any(), any(), any());
+        verify(crmUseCase, never()).resolveLead(any(), any(), any(), any(), any(), any(), any());
         verify(comandaUseCase, never()).openComanda(any(), any(), any(), any());
     }
 
     @Test
     void linkCustomer_withLead_linksResolvedCustomer() throws Exception {
-        when(crmUseCase.resolveLead(eq("Ana"), eq("83999990000"), any(), any(), eq("Mesa")))
+        when(crmUseCase.resolveLead(eq("Ana"), eq("83999990000"), any(), any(), eq("Mesa"), any(), any()))
                 .thenReturn(new LeadResolution(cliente(42L), false));
         when(comandaUseCase.linkCustomer(eq(10L), eq(42L), anyString()))
                 .thenReturn(Comanda.of(10L, 1L, "LOJA-01", "Mesa 4", 42L, ComandaStatus.ABERTA,

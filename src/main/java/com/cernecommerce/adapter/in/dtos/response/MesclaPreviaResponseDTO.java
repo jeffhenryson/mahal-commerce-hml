@@ -33,7 +33,8 @@ public record MesclaPreviaResponseDTO(
     @Schema(description = "Fiados, fiadoAberto e limiteCredito são nulos sem RECEIVABLE_READ; cashback e "
             + "cashbackDisponivel, sem CASHBACK_READ; atencao, sem permissão de ver a atenção")
     public record MesclaCadastroDTO(Long id, String nome, String contato, String email, String cpf, String origem,
-            LocalDate dataNascimento, String cidade, String avatarUrl, Instant cadastradoEm, CustomerStage estagio,
+            LocalDate dataNascimento, @Schema(nullable = true) Integer aniversarioDia,
+            @Schema(nullable = true) Integer aniversarioMes, String cidade, String avatarUrl, Instant cadastradoEm, CustomerStage estagio,
             String segmento, List<String> tags, long pedidos, long comandas, long notas,
             @Schema(nullable = true) Long fiados, @Schema(nullable = true) BigDecimal fiadoAberto,
             @Schema(nullable = true) BigDecimal limiteCredito,
@@ -43,7 +44,8 @@ public record MesclaPreviaResponseDTO(
         static MesclaCadastroDTO de(Lado l, boolean verFiado, boolean verCashback, boolean verAtencao) {
             Customer c = l.cliente();
             return new MesclaCadastroDTO(c.id(), c.nome(), c.contato(), c.email(), c.cpf(), c.origem(),
-                    c.dataNascimento(), c.cidade(), c.avatarUrl(), c.cadastradoEm(), c.estagio(), c.segmento(),
+                    c.dataNascimento(), c.aniversario() == null ? null : c.aniversario().getDayOfMonth(),
+                    c.aniversario() == null ? null : c.aniversario().getMonthValue(), c.cidade(), c.avatarUrl(), c.cadastradoEm(), c.estagio(), c.segmento(),
                     l.tags(), l.quantidades().pedidos(), l.quantidades().comandas(), l.quantidades().notas(),
                     verFiado ? l.quantidades().fiados() : null, verFiado ? l.fiadoAberto() : null,
                     verFiado ? l.limiteCredito() : null, verCashback ? l.quantidades().cashback() : null,

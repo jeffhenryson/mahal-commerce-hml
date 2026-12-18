@@ -107,6 +107,20 @@ class CashbackEntryTest {
     }
 
     @Test
+    void birthdayGift_semPedido_eOQueOAnulaLevaOMesmoMotivo() {
+        Instant agora = Instant.parse("2026-12-16T12:00:00Z");
+        CashbackEntry presente = CashbackEntry.birthdayGift(7L, new BigDecimal("10.00"), agora, 15);
+
+        assertThat(presente.orderId()).isNull();
+        assertThat(presente.availableAt()).isEqualTo(agora);
+        assertThat(presente.expiresAt()).isEqualTo(Instant.parse("2026-12-31T12:00:00Z"));
+        CashbackEntry gravado = CashbackEntry.of(1L, 7L, null, null, CashbackEntryType.EARNED, presente.amount(),
+                presente.availableAt(), presente.expiresAt(), null, agora, presente.reason());
+        assertThat(CashbackEntry.reversed(gravado, agora).reason()).isEqualTo(CashbackEntry.REASON_BIRTHDAY_GIFT);
+        assertThat(CashbackEntry.expired(gravado, agora).reason()).isEqualTo(CashbackEntry.REASON_BIRTHDAY_GIFT);
+    }
+
+    @Test
     void earned_rejectsExpiresAtNotAfterAvailableAt() {
         assertThatThrownBy(() -> CashbackEntry.earned(1L, 2L, 3L, BigDecimal.TEN, NOW, NOW, NOW))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("expiresAt");

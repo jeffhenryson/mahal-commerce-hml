@@ -32,6 +32,12 @@ public interface CashbackUseCase {
      */
     int forfeitAll(Long customerId, String reason);
 
+    /** V245 — credita o presente de aniversário, liberado na hora. Quem chama confere CPF e o limite por ano. */
+    CashbackEntry concederPresente(Long customerId, BigDecimal valor, int validadeDias);
+
+    /** V245 — estorna o presente se nada dele foi usado. @return false se já foi usado, estornado ou venceu */
+    boolean estornarPresente(Long entryId);
+
     /**
      * Pendência 8 — revoga um ganho ({@code EARNED}) do cliente: grava um {@code REVERSED} apontando
      * para ele, como no reembolso. Nada é apagado.

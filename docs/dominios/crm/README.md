@@ -122,6 +122,27 @@ criptografia em repouso nem mascaramento na API ou no CSV. Não há registro de 
 exportação por titular. Sobre LGPD no backend como um todo, ver
 [`plataforma`](../plataforma/README.md#conformidade-lgpd).
 
+**RFM (V242).** `customer_metrics` é derivada dos pedidos pagos e pode ser refeita a qualquer hora; cliente sem linha é
+`SEM_COMPRAS`. Quem grava pedido por fora de `OrderRepository` (SQL direto, por exemplo) precisa chamar
+`MetricasClienteGatilho`, ou o número só se acerta às 3h. O segmento RFM não é o `segmento` do cadastro.
+
+**Oportunidades.** A regra de cada uma fica só em `OportunidadeSql`, sobre a CTE `m` de `ClienteListaJdbc`. Mudar ali muda a
+lista e o cartão juntos; duplicar a regra em outro lugar faz os dois deixarem de bater.
+
+**Aniversário (V243).** Quem filtra ou ordena por aniversário usa `aniversario_dia` e `aniversario_mes`, nunca
+`data_nascimento`, que pode faltar. Gravar por SQL direto precisa atualizar os dois.
+
+**Contatos e retorno (V244).** `customer_contact` guarda cada mensagem. O retorno é refeito do zero por cliente
+(`RetornoContatoService`), no mesmo gancho das métricas: gravar pedido, reembolso, pagamento de marcado ou estorno dele
+chama `MetricasClienteGatilho.mudou`, e o job das 3h revê os contatos dos últimos 60 dias. A regra está em
+`CalculadoraRetorno`. Automação só grava contato se for de marketing. `aceita_mensagens = false` tira o cliente dos
+contatos e do marketing, nunca da mensagem de pedido ou de cobrança.
+
+**Presente e envio pela API (V245).** O presente de aniversário é um ganho de cashback sem pedido, com motivo
+`BIRTHDAY_GIFT`; `customer_birthday_gift` garante um por cliente e por ano. Em `WHATSAPP_API`, `ContatoService` grava os
+contatos, envia fora de transação e depois tira quem falhou. A chave do envio só recebe a resposta no fim: se o servidor
+cair no meio, ela fica em `SEND_IN_PROGRESS` e nada é reenviado.
+
 **Mescla de clientes (V241).** `POST /crm/customers/{id}/merge` passa tudo da origem para `{id}` e anonimiza a origem,
 que guarda `merged_into_id`. Toda tabela nova com id de cliente precisa entrar em `MesclaClientesJdbc` (`COLUNAS` ou
 `TRATADAS`); `MesclaClientesIT` falha se ficar de fora. Não tem volta.

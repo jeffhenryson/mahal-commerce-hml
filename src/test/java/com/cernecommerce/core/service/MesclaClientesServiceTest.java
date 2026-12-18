@@ -115,6 +115,16 @@ class MesclaClientesServiceTest {
     }
 
     @Test
+    void metricasDoDestino_saoRefeitas() {
+        List<Long> avisados = new java.util.ArrayList<>();
+        service.setMetricasCliente(avisados::add);
+
+        mesclar();
+
+        org.assertj.core.api.Assertions.assertThat(avisados).containsExactly(1L);
+    }
+
+    @Test
     void bloqueios() {
         when(mescla.temConta(2L)).thenReturn(true);
         bloqueia(Motivo.MERGE_APP_ACCOUNT);

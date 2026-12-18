@@ -6,6 +6,7 @@ import com.cernecommerce.core.domain.model.crm.ClienteMetricas;
 import com.cernecommerce.core.domain.model.crm.Customer;
 import com.cernecommerce.core.domain.model.crm.CustomerMatch;
 import com.cernecommerce.core.domain.model.crm.CustomerSummary;
+import com.cernecommerce.core.domain.model.crm.NivelCliente;
 
 import java.util.List;
 
@@ -41,11 +42,17 @@ public class CustomerDTOConverter {
         dto.setCadastradoEm(customer.cadastradoEm());
         dto.setEstagio(customer.estagio());
         dto.setDataNascimento(customer.dataNascimento());
+        if (customer.aniversario() != null) {
+            dto.setAniversarioDia(customer.aniversario().getDayOfMonth());
+            dto.setAniversarioMes(customer.aniversario().getMonthValue());
+        }
+        dto.setPerguntarAniversarioApos(customer.perguntarAniversarioApos());
         dto.setSegmento(customer.segmento());
         dto.setSegmentoManual(customer.segmentoManual());
         dto.setCidade(customer.cidade());
         dto.setAvatarUrl(customer.avatarUrl());
         dto.setAnonymized(customer.isAnonymized());
+        dto.setAceitaMensagens(customer.aceitaMensagens());
         dto.setTags(tagNomes);
         return dto;
     }
@@ -59,9 +66,14 @@ public class CustomerDTOConverter {
         dto.setTicketMedio(summary.ticketMedio());
         dto.setUltimaCompraEm(summary.ultimaCompraEm());
         dto.setDuplicado(summary.duplicado());
+        dto.setUltimoContato(summary.ultimoContato() == null ? null : summary.ultimoContato().semFiado());
         if (summary.metricas() != null) {
             dto.setCanalPreferido(summary.metricas().canalPreferido());
             dto.setFrequenciaDias(summary.metricas().frequenciaDias());
+            dto.setNivel(NivelCliente.de(summary.tags()));
+            dto.setRfm(summary.metricas().rfm());
+            dto.setIntervaloMedianoDias(summary.metricas().intervaloMedianoDias());
+            dto.setProximaCompraEsperada(summary.metricas().proximaCompraEsperada());
         }
         return dto;
     }
@@ -70,6 +82,12 @@ public class CustomerDTOConverter {
     public CustomerResponseDTO toResponse(CustomerSummary summary, boolean verFiado, boolean verCashback) {
         CustomerResponseDTO dto = toResponse(summary);
         ClienteMetricas m = summary.metricas();
+        if (m != null && m.oportunidade() != null) {
+            dto.setOportunidade(verFiado ? m.oportunidade() : m.oportunidade().semFiado());
+        }
+        if (verFiado) {
+            dto.setUltimoContato(summary.ultimoContato());
+        }
         if (m != null && verFiado) {
             dto.setCreditLimit(m.limite());
             dto.setOpenBalance(m.fiadoAberto());

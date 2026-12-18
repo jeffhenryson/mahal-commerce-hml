@@ -28,7 +28,13 @@ public interface ShopUseCase {
      * a conta colidir com um username/email já existente (operador ou outro cliente), nada é
      * persistido.
      */
-    CustomerRegistration registerCustomer(String nome, String email, String contato, String rawPassword);
+    default CustomerRegistration registerCustomer(String nome, String email, String contato, String rawPassword) {
+        return registerCustomer(nome, email, contato, rawPassword, null);
+    }
+
+    /** @param aniversario dia e mês, opcional (V243) */
+    CustomerRegistration registerCustomer(String nome, String email, String contato, String rawPassword,
+            java.time.MonthDay aniversario);
 
     /**
      * Item resumido do catálogo público (ECM-F002) — só o que a vitrine precisa para navegar.

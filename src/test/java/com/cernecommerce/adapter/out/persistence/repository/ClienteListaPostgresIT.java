@@ -45,6 +45,12 @@ class ClienteListaPostgresIT extends ClienteListaJdbcIT {
         r.add("spring.sql.init.mode", () -> "never");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    com.cernecommerce.core.ports.in.MetricasClienteUseCase metricas;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.cernecommerce.core.ports.out.crm.OportunidadesQuery oportunidades;
+
     /** Meta do pedido: p95 abaixo de 300 ms. Aqui a mediana de 11, porque máquina de teste oscila. */
     @Test
     void desempenho_5milClientes_50milPedidos() {
@@ -65,6 +71,10 @@ class ClienteListaPostgresIT extends ClienteListaJdbcIT {
                 """);
         jdbc.execute("ANALYZE customers");
         jdbc.execute("ANALYZE sales_order");
+        long inicio = System.nanoTime();
+        assertThat(metricas.recalcularTodos()).isGreaterThanOrEqualTo(5000);
+        System.out.println("RFM da base inteira, em ms: " + (System.nanoTime() - inicio) / 1_000_000);
+        jdbc.execute("ANALYZE customer_metrics");
 
         // O chip "Sumidos" ordenado por gasto.
         CustomerFilter sumidos = new CustomerFilter(null, null, null, null, null, "ltv", false)
@@ -82,6 +92,18 @@ class ClienteListaPostgresIT extends ClienteListaJdbcIT {
         Collections.sort(tempos);
         System.out.println("Base de clientes, 5 mil clientes e 50 mil pedidos, em ms: " + tempos);
         assertThat(tempos.get(5)).isLessThan(300);
+
+        ClienteListaQuery.Consulta baseInteira = new ClienteListaQuery.Consulta(CustomerFilter.searchOnly(null),
+                consulta.agora(), BigDecimal.ZERO, BigDecimal.ZERO);
+        List<Long> painel = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            long t0 = System.nanoTime();
+            assertThat(oportunidades.cartoes(baseInteira).cartoes()).hasSize(9);
+            painel.add((System.nanoTime() - t0) / 1_000_000);
+        }
+        Collections.sort(painel);
+        System.out.println("Cartões de oportunidade, em ms: " + painel);
+        assertThat(painel.get(5)).isLessThan(300);
     }
 
     /** V240: o que o H2 dos testes não tem. */

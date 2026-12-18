@@ -15,6 +15,8 @@ import com.cernecommerce.core.domain.model.crm.Customer;
 import com.cernecommerce.core.domain.model.crm.CustomerFilter;
 import com.cernecommerce.core.domain.model.crm.CustomerSummary;
 import com.cernecommerce.core.domain.model.crm.DetectorDuplicados.Motivo;
+import com.cernecommerce.core.domain.model.crm.FiltroOportunidade;
+import com.cernecommerce.core.domain.model.crm.Oportunidade;
 import com.cernecommerce.core.domain.model.crm.Tag;
 import com.cernecommerce.core.domain.model.crm.TagEmLoteResultado;
 import com.cernecommerce.core.domain.model.estoque.Brand;
@@ -438,6 +440,35 @@ class ClienteListaJdbcIT {
         return pagina;
     }
 
+    /** Testes mínimos, 8: 29/02 em ano comum cai em 28/02, e o 7D atravessa a virada do ano em ordem. */
+    @Test
+    void aniversario_semAno_29deFevereiro_eViradaDoAno() {
+        aniversario("Bissexto", 29, 2);
+        aniversario("Reveillon", 31, 12);
+        aniversario("Janeiro", 2, 1);
+        cliente("SemData", "SemData");
+
+        assertThat(aniversariantes("2031-02-28T15:00:00Z", Oportunidade.Aniversario.HOJE)).containsExactly("Bissexto");
+        assertThat(aniversariantes("2032-02-28T15:00:00Z", Oportunidade.Aniversario.HOJE)).isEmpty();
+        assertThat(aniversariantes("2032-02-29T15:00:00Z", Oportunidade.Aniversario.HOJE)).containsExactly("Bissexto");
+        assertThat(aniversariantes("2031-12-29T15:00:00Z", Oportunidade.Aniversario.SETE_DIAS))
+                .containsExactly("Reveillon", "Janeiro");
+        assertThat(cadastro(k -> k.aniversarioMes = 12)).containsExactly("Reveillon");
+        assertThat(cadastro(k -> k.semAniversario = true)).containsExactly("SemData");
+    }
+
+    private void aniversario(String nome, int dia, int mes) {
+        Customer c = cliente(nome, nome);
+        customerRepository.save(c.withAniversario(java.time.MonthDay.of(mes, dia)));
+        em.flush();
+    }
+
+    private List<String> aniversariantes(String agora, Oportunidade.Aniversario quando) {
+        return chaves(query.listar(new ClienteListaQuery.Consulta(CustomerFilter.searchOnly(token).comOportunidade(
+                new FiltroOportunidade(Oportunidade.ANIVERSARIANTES, quando, true)), Instant.parse(agora), CEM, CEM),
+                0, 20).content());
+    }
+
     private static CriteriosCliente criterios(boolean doze, Recencia recencia, Valores valores) {
         return new CriteriosCliente(doze, recencia, valores, null, null, null, null, false, null);
     }
@@ -468,7 +499,7 @@ class ClienteListaJdbcIT {
         ajuste.accept(k);
         return chaves(listar(new CriteriosCliente(false, null, null, null, null, null,
                 new Cadastro(k.aniversarioMes, k.aniversarioDias, k.de, k.ate, k.cidades, k.semTagIds, k.vip, k.deOlho,
-                        k.semTelefone, k.semEmail, k.semCpf), false, null), "nome", true));
+                        k.semTelefone, k.semEmail, k.semCpf, k.semAniversario), false, null), "nome", true));
     }
 
     private static final class K {
@@ -479,6 +510,7 @@ class ClienteListaJdbcIT {
         List<String> cidades;
         List<Long> semTagIds;
         boolean vip, deOlho, semTelefone, semEmail, semCpf;
+        boolean semAniversario;
     }
 
     private static Faixa faixa(String min, String max) {

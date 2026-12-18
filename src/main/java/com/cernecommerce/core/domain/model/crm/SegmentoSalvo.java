@@ -33,8 +33,8 @@ public record SegmentoSalvo(Long id, String nome, String descricao, Map<String, 
             "fiadoAberto", "fiadoVencido", "limiteEstourado", "cashbackMin", "cashbackExpiraDias", "produtoSku",
             "categoriaId", "marcaId", "canal", "compradoDe", "compradoAte", "compradoNosDias", "frequentaSalao",
             "salaoDe", "salaoAte", "essenciaPropria", "aniversarioMes", "aniversarioDias", "cadastradoDe",
-            "cadastradoAte", "cidade", "semTagId", "vip", "deOlho", "semTelefone", "semEmail", "semCpf",
-            "possiveisDuplicados");
+            "cadastradoAte", "cidade", "semTagId", "vip", "deOlho", "semTelefone", "semEmail", "semCpf", "semAniversario",
+            "possiveisDuplicados", "nivel", "segmentoRfm", "rfmR", "rfmF");
 
     /** Sozinhos não tiram ninguém: só dizem em que período os outros olham. */
     private static final Set<String> SO_JANELA = Set.of("periodo", "compradoDe", "compradoAte", "compradoNosDias",
@@ -106,7 +106,7 @@ public record SegmentoSalvo(Long id, String nome, String descricao, Map<String, 
         return new CustomerFilter(busca.isEmpty() ? null : busca.get(0),
                 opcoes("estagio", CustomerStage.class, c), c.get("segmento"), c.get("origem"),
                 FiltroClienteParser.ids("tagId", c.get("tagId")), null, null,
-                opcoes("atencao", NivelAtencao.class, c), FiltroClienteParser.parse(c));
+                opcoes("atencao", NivelAtencao.class, c), FiltroClienteParser.parse(c), null);
     }
 
     private static <E extends Enum<E>> List<E> opcoes(String param, Class<E> tipo, Map<String, List<String>> c) {

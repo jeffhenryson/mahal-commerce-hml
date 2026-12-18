@@ -17,7 +17,7 @@ import java.util.Map;
  * @param total        soma dos lançamentos, com sinal; no EARNED é o ganho original, mesmo já estornado
  * @param disponivelEm a liberação mais cedo do grupo
  * @param expiraEm     o vencimento mais cedo do grupo (só EARNED)
- * @param motivo       o motivo escrito na revogação manual (V232), se houver
+ * @param motivo       o motivo escrito na revogação manual (V232) ou "Presente de aniversário" (V245), se houver
  * @param revogavel    EARNED com algum item ainda não anulado
  */
 public record CashbackPorPedido(String chave, String tipo, Long orderId, String orderNumber, Instant em,

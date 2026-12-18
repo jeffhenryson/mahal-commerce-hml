@@ -126,6 +126,8 @@ public record AuditEvent(EventType type, String username, Instant timestamp, Map
         CUSTOMER_SEGMENT_CREATED, CUSTOMER_SEGMENT_UPDATED, CUSTOMER_SEGMENT_DELETED,
         /** V241 — dois cadastros viraram um. Payload com customerId (quem ficou), origemId e os ids por tabela. */
         CUSTOMER_MERGED,
+        /** V245 — limites, textos e presente das oportunidades. Payload com os campos que mudaram. */
+        CRM_OPORTUNIDADES_CONFIG_CHANGED,
         // Ecommerce (ECM-F001, Fatia 8) — distinto de CUSTOMER_CREATED: nasce de autocadastro
         // público em /shop/register, não de um operador com CRM_CUSTOMER_MANAGE.
         CUSTOMER_MARKETPLACE_REGISTERED,

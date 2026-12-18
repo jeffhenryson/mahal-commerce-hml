@@ -7,6 +7,7 @@ import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Compra;
 import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Faixa;
 import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Fiado;
 import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Recencia;
+import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Rfm;
 import com.cernecommerce.core.domain.model.crm.CriteriosCliente.Valores;
 import com.cernecommerce.core.domain.model.pedido.SalesChannel;
 
@@ -36,7 +37,8 @@ public final class FiltroClienteParser {
     }
 
     /** Os parâmetros de A4 que aceitam vários valores. */
-    static final Set<String> LISTAS = Set.of("produtoSku", "categoriaId", "marcaId", "canal", "cidade", "semTagId");
+    static final Set<String> LISTAS = Set.of("produtoSku", "categoriaId", "marcaId", "canal", "cidade", "semTagId",
+            "segmentoRfm");
 
     /** @param p cada parâmetro com os seus valores; os que não vieram podem faltar */
     public static CriteriosCliente parse(Map<String, List<String>> p) {
@@ -73,9 +75,16 @@ public final class FiltroClienteParser {
                         flag("deOlho", um(p, "deOlho")),
                         flag("semTelefone", um(p, "semTelefone")),
                         flag("semEmail", um(p, "semEmail")),
-                        flag("semCpf", um(p, "semCpf"))),
+                        flag("semCpf", um(p, "semCpf")),
+                        flag("semAniversario", um(p, "semAniversario"))),
                 flag("possiveisDuplicados", um(p, "possiveisDuplicados")),
-                null);
+                null,
+                new Rfm(
+                        opcao("nivel", NivelCliente.class, um(p, "nivel")),
+                        textos(p.getOrDefault("segmentoRfm", List.of())).stream()
+                                .map(v -> opcao("segmentoRfm", SegmentoRfm.class, v)).toList(),
+                        inteiro("rfmR", um(p, "rfmR"), 1, 5),
+                        inteiro("rfmF", um(p, "rfmF"), 1, 5)));
     }
 
     /** O {@code ids} do export: nulo sem o parâmetro. */
@@ -127,6 +136,19 @@ public final class FiltroClienteParser {
             return true;
         }
         throw new InvalidCustomerFilterException("periodo", "use SEMPRE ou 12M");
+    }
+
+    private static <E extends Enum<E>> E opcao(String param, Class<E> tipo, String v) {
+        String t = texto(v);
+        if (t == null) {
+            return null;
+        }
+        try {
+            return Enum.valueOf(tipo, t.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new InvalidCustomerFilterException(param,
+                    "'" + t + "' não é um destes: " + Arrays.toString(tipo.getEnumConstants()));
+        }
     }
 
     private static String canal(String v) {

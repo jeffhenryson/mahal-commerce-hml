@@ -454,7 +454,7 @@ public class CrmControllerTest {
         return CustomerSummary.of(c, List.of(), new com.cernecommerce.core.domain.model.crm.ClienteMetricas(c.id(),
                 new BigDecimal("250.00"), 2, new BigDecimal("125.00"), Instant.parse("2026-10-30T12:00:00Z"), 9,
                 "MESA", new BigDecimal("12.50"), LocalDate.of(2026, 12, 20), new BigDecimal("5.00"),
-                new BigDecimal("42.00"), new BigDecimal("14.00"), new BigDecimal("200.00")), null);
+                new BigDecimal("42.00"), new BigDecimal("14.00"), new BigDecimal("200.00")), null, null);
     }
 
     /** CRM-F015 — fiado e vencimento do cashback só para quem pode vê-los; o resto vem para todos. */
