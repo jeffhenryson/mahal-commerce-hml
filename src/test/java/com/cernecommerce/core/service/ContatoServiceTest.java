@@ -85,7 +85,7 @@ class ContatoServiceTest {
         when(integracao.activeCredentials()).thenReturn(Optional.of(new WhatsappCredentials("123", "token")));
         service = new ContatoService(contatos, mock(RetornoContatoUseCase.class), customers,
                 mock(ClienteAtencaoUseCase.class), systemConfig, config, mock(CashbackUseCase.class),
-                new EnvioModeloWhatsapp(integracao, whatsapp, mock(ClienteListaQuery.class),
+                new ContatoService.EnvioModeloWhatsapp(integracao, whatsapp, mock(ClienteListaQuery.class),
                         mock(OportunidadesQuery.class), systemConfig), transacao, Clock.systemUTC());
         when(contatos.resposta("chave")).thenReturn(Optional.empty());
     }

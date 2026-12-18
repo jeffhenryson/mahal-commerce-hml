@@ -1032,7 +1032,7 @@ class CoreBeanConfig {
             org.springframework.transaction.PlatformTransactionManager transactionManager) {
         return new com.cernecommerce.core.service.ContatoService(contatoRepository, retornoContatoUseCase,
                 customerRepository, clienteAtencaoUseCase, systemConfigPort, oportunidadeConfigUseCase, cashbackUseCase,
-                new com.cernecommerce.core.service.EnvioModeloWhatsapp(whatsappIntegrationUseCase, whatsappPort,
+                new com.cernecommerce.core.service.ContatoService.EnvioModeloWhatsapp(whatsappIntegrationUseCase, whatsappPort,
                         clienteListaQuery, oportunidadesQuery, systemConfigPort),
                 new org.springframework.transaction.support.TransactionTemplate(transactionManager),
                 Clock.systemUTC());
