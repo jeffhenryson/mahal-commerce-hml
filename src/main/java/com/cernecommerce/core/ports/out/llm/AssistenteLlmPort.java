@@ -3,6 +3,7 @@ package com.cernecommerce.core.ports.out.llm;
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.domain.model.config.IntegrationTestResult;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -44,7 +45,18 @@ public interface AssistenteLlmPort {
             /* Mensagem nova do usuário, já sanitizada e com o contexto da tela. */
             String mensagemUsuario,
             long maxTokens,
-            int maxIteracoes) { }
+            int maxIteracoes,
+            /* Pergunta curta, só de consulta: o cliente pode usar um modelo mais leve (hoje só o Claude). */
+            boolean simples) {
+
+        public Requisicao(List<AssistantCredentials> cadeia, String systemPrompt, List<FerramentaDef> ferramentas,
+                List<MensagemHistorico> historico, String mensagemUsuario, long maxTokens, int maxIteracoes) {
+            this(cadeia, systemPrompt, ferramentas, historico, mensagemUsuario, maxTokens, maxIteracoes, false);
+        }
+    }
+
+    /** Uma ferramenta pedida pelo modelo, com a entrada em JSON como veio. */
+    record ChamadaFerramenta(String nome, String inputJson) { }
 
     /** Resultado de uma ferramenta devolvido ao modelo. */
     record ResultadoFerramenta(String conteudo, boolean erro) {
@@ -67,8 +79,13 @@ public interface AssistenteLlmPort {
             this(motivo, null, null);
         }
 
+        /** O modelo informado pelo cliente (ex.: o leve) vale sobre o da credencial. */
         public RespostaTurno com(AssistantCredentials quem) {
-            return new RespostaTurno(motivo, quem.provedor().name(), quem.model());
+            return new RespostaTurno(motivo, quem.provedor().name(), modelo != null ? modelo : quem.model());
+        }
+
+        public RespostaTurno comModelo(String usado) {
+            return new RespostaTurno(motivo, provedor, usado);
         }
     }
 
@@ -76,6 +93,20 @@ public interface AssistenteLlmPort {
         void texto(String delta);
 
         ResultadoFerramenta ferramenta(String nome, String inputJson);
+
+        /**
+         * Todas as ferramentas pedidas numa mesma resposta do modelo. Devolve um resultado por chamada, na
+         * mesma ordem. O padrão roda uma de cada vez; o ouvinte do turno roda as de leitura em paralelo.
+         * Turno cancelado: as que faltam voltam como falha.
+         */
+        default List<ResultadoFerramenta> ferramentas(List<ChamadaFerramenta> chamadas) {
+            List<ResultadoFerramenta> resultados = new ArrayList<>(chamadas.size());
+            for (ChamadaFerramenta c : chamadas) {
+                resultados.add(cancelado() ? ResultadoFerramenta.falha("Cancelado pelo usuário.")
+                        : ferramenta(c.nome(), c.inputJson()));
+            }
+            return resultados;
+        }
 
         /**
          * O turno foi cancelado ("Parar" explícito ou prazo do turno): o adaptador para no próximo
@@ -88,5 +119,16 @@ public interface AssistenteLlmPort {
          * do cache; {@code cache} é a entrada lida do cache; {@code saida} inclui o raciocínio.
          */
         default void uso(long entrada, long saida, long cache) { }
+
+        /** Como {@link #uso(long, long, long)}, com a escrita no cache à parte (só o Claude informa). */
+        default void uso(long entrada, long saida, long cache, long cacheEscrita) {
+            uso(entrada + cacheEscrita, saida, cache);
+        }
+
+        /**
+         * Quem vai responder a partir daqui (o roteador avisa a cada tentativa; o cliente, se trocar de modelo).
+         * Serve para registrar o gasto de um turno que falha antes do fim.
+         */
+        default void emUso(String provedor, String modelo) { }
     }
 }

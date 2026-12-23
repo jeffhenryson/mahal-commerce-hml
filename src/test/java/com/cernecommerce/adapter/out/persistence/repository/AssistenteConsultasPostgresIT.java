@@ -1,6 +1,7 @@
 package com.cernecommerce.adapter.out.persistence.repository;
 
 import com.cernecommerce.core.domain.model.assistente.NotaFeedback;
+import com.cernecommerce.core.domain.model.assistente.RegistroUso;
 import com.cernecommerce.core.domain.model.assistente.UsoTokens;
 import com.cernecommerce.core.ports.out.assistente.AssistenteConsultasQuery;
 import com.cernecommerce.core.ports.out.assistente.AssistenteUsoPort;
@@ -67,21 +68,32 @@ class AssistenteConsultasPostgresIT {
                 + " feedback_motivo, feedback_em) VALUES (?, ?, 'ASSISTENTE', 'R$ 10', 'ANTHROPIC', ?, 'NEGATIVO', 'curto', ?)",
                 resposta, conversa, Timestamp.from(agora), Timestamp.from(agora));
 
-        uso.registrar(resposta, new UsoTokens(100, 20, 7));
+        uso.registrar(new RegistroUso(conversa, resposta, "pg", "ANTHROPIC", "claude-sonnet-5-5",
+                new UsoTokens(100, 20, 7, 30)), agora);
+        // Turno que falhou sem resposta também conta.
+        uso.registrar(new RegistroUso(conversa, null, "pg", "ANTHROPIC", "claude-sonnet-5-5",
+                new UsoTokens(5, 0, 0)), agora);
 
         Instant de = agora.minus(Duration.ofDays(1));
         Instant ate = agora.plus(Duration.ofDays(1));
-        assertThat(uso.tokensNoLimite(de, ate)).isEqualTo(120);
+        assertThat(uso.tokensNoLimite(de, ate)).isEqualTo(155);
         assertThat(uso.usoPorUsuario(de, ate)).singleElement().satisfies(l -> {
             assertThat(l.username()).isEqualTo("pg");
-            assertThat(l.uso()).isEqualTo(new UsoTokens(100, 20, 7));
+            assertThat(l.respostas()).isEqualTo(2);
+            assertThat(l.uso()).isEqualTo(new UsoTokens(105, 20, 7, 30));
         });
+        assertThat(uso.usoDoUsuario("pg", de, ate)).hasSize(1);
+        assertThat(uso.usoDaConversa(conversa)).hasSize(2);
         assertThat(uso.feedbacks(NotaFeedback.NEGATIVO, 10)).singleElement().satisfies(f -> {
             assertThat(f.pergunta()).isEqualTo("quanto vendi?");
             assertThat(f.resposta()).isEqualTo("R$ 10");
             assertThat(f.motivo()).isEqualTo("curto");
         });
         assertThat(uso.feedbacks(null, 10)).hasSize(1);
+        // Apagar a conversa não apaga o gasto.
+        jdbc.update("DELETE FROM assistente_conversa WHERE id = ?", conversa);
+        assertThat(uso.tokensNoLimite(de, ate)).isEqualTo(155);
+        assertThat(uso.excluirAntesDe(ate)).isEqualTo(2);
     }
 
     @Test

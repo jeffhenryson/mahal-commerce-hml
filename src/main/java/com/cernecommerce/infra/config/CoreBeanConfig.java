@@ -1228,13 +1228,33 @@ class CoreBeanConfig {
             String cache = env.getProperty(base + "cache");
             if (entrada != null && !entrada.isBlank() && saida != null && !saida.isBlank()
                     && cache != null && !cache.isBlank()) {
+                String escrita = env.getProperty(base + "cache-escrita");
                 precos.put(p.name(), new com.cernecommerce.core.domain.model.assistente.PrecoTokens(
                         new java.math.BigDecimal(entrada.strip()), new java.math.BigDecimal(saida.strip()),
-                        new java.math.BigDecimal(cache.strip())));
+                        new java.math.BigDecimal(cache.strip()),
+                        escrita == null || escrita.isBlank() ? null : new java.math.BigDecimal(escrita.strip())));
             }
         }
+        // Preço por modelo (assistente.preco.modelo.<id>.entrada|saida|cache|cache-escrita), lido na hora: vale antes
+        // do preço do provedor e cobre o modelo leve e o que a loja configurar na integração.
+        java.util.function.Function<String, java.util.Optional<com.cernecommerce.core.domain.model.assistente.PrecoTokens>>
+                porModelo = modelo -> {
+                    String base = "assistente.preco.modelo." + modelo + ".";
+                    String entrada = env.getProperty(base + "entrada");
+                    String saida = env.getProperty(base + "saida");
+                    String cache = env.getProperty(base + "cache");
+                    if (entrada == null || entrada.isBlank() || saida == null || saida.isBlank() || cache == null
+                            || cache.isBlank()) {
+                        return java.util.Optional.empty();
+                    }
+                    String escrita = env.getProperty(base + "cache-escrita");
+                    return java.util.Optional.of(new com.cernecommerce.core.domain.model.assistente.PrecoTokens(
+                            new java.math.BigDecimal(entrada.strip()), new java.math.BigDecimal(saida.strip()),
+                            new java.math.BigDecimal(cache.strip()),
+                            escrita == null || escrita.isBlank() ? null : new java.math.BigDecimal(escrita.strip())));
+                };
         return new com.cernecommerce.core.service.AssistenteUsoService(assistenteUsoPort, assistantIntegrationUseCase,
-                precos, moeda, java.time.Clock.systemUTC(), java.time.ZoneId.of("America/Sao_Paulo"));
+                precos, porModelo, moeda, java.time.Clock.systemUTC(), java.time.ZoneId.of("America/Sao_Paulo"));
     }
 
     @Bean

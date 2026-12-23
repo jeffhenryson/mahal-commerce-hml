@@ -10,7 +10,6 @@ import com.anthropic.errors.PermissionDeniedException;
 import com.anthropic.errors.UnauthorizedException;
 import com.anthropic.helpers.MessageAccumulator;
 import com.anthropic.models.messages.CacheControlEphemeral;
-import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.ContentBlockParam;
 import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
@@ -26,6 +25,7 @@ import com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorExce
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.domain.model.config.IntegrationTestResult;
 import com.cernecommerce.core.domain.model.config.ProvedorIa;
+import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.ChamadaFerramenta;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.FerramentaDef;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.MensagemHistorico;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.Ouvinte;
@@ -63,12 +63,20 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
     private final LlmSupport.Clientes<AnthropicClient> clientes;
     private final String effort;
     private final boolean fallbackRecusa;
+    /** Modelo das perguntas simples; nulo desliga o roteamento. */
+    private final String modeloLeve;
+    private final String effortLeve;
+    /** TTL do prefixo fixo (ferramentas + system). O histórico fica sempre no de 5 minutos, depois dele. */
+    private final CacheControlEphemeral.Ttl ttlPrefixo;
 
     public ClaudeLlmCliente(
             @Value("${assistente.llm.timeout:PT3M}") Duration timeout,
             @Value("${assistente.llm.max-retries:2}") int maxRetries,
-            @Value("${assistente.anthropic.effort:${assistente.effort:medium}}") String effort,
-            @Value("${assistente.fallback-recusa:true}") boolean fallbackRecusa) {
+            @Value("${assistente.anthropic.effort:${assistente.effort:low}}") String effort,
+            @Value("${assistente.fallback-recusa:true}") boolean fallbackRecusa,
+            @Value("${assistente.anthropic.modelo-leve:}") String modeloLeve,
+            @Value("${assistente.anthropic.modelo-leve-effort:low}") String effortLeve,
+            @Value("${assistente.anthropic.cache-prefixo-ttl:1h}") String ttlPrefixo) {
         this.clientes = new LlmSupport.Clientes<>(apiKey -> AnthropicOkHttpClient.builder()
                 .apiKey(apiKey)
                 .timeout(timeout)
@@ -76,6 +84,10 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
                 .build(), AnthropicClient::close);
         this.effort = effort;
         this.fallbackRecusa = fallbackRecusa;
+        this.modeloLeve = modeloLeve == null || modeloLeve.isBlank() ? null : modeloLeve.strip();
+        this.effortLeve = effortLeve;
+        this.ttlPrefixo = "5m".equalsIgnoreCase(ttlPrefixo == null ? "" : ttlPrefixo.strip())
+                ? CacheControlEphemeral.Ttl.TTL_5M : CacheControlEphemeral.Ttl.TTL_1H;
     }
 
     @Override
@@ -85,6 +97,17 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
 
     @Override
     public RespostaTurno conversar(AssistantCredentials credenciais, Requisicao req, Ouvinte ouvinte) {
+        // Pergunta simples vai ao modelo leve: mesma chave, mesmo prompt, mesmas ferramentas.
+        boolean leve = req.simples() && modeloLeve != null && !modeloLeve.equals(credenciais.model());
+        String modelo = leve ? modeloLeve : credenciais.model();
+        if (leve) {
+            ouvinte.emUso(ProvedorIa.ANTHROPIC.name(), modelo);
+        }
+        return laco(credenciais, req, ouvinte, modelo, leve ? effortLeve : effort).comModelo(modelo);
+    }
+
+    private RespostaTurno laco(AssistantCredentials credenciais, Requisicao req, Ouvinte ouvinte, String modelo,
+            String esforco) {
         AnthropicClient client = clientes.de(credenciais.apiKey());
         List<MessageParam> conversa = new ArrayList<>();
         for (MensagemHistorico m : req.historico()) {
@@ -97,13 +120,14 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
 
         try {
             for (int i = 0; i < req.maxIteracoes(); i++) {
-                Message resposta = stream(client, base(credenciais, req).messages(conversa).build(), ouvinte);
+                Message resposta = stream(client, base(modelo, esforco, req).messages(conversa).build(), ouvinte);
                 if (resposta == null) {
                     return new RespostaTurno("CANCELADO");
                 }
-                // A escrita no cache conta como entrada; a leitura, como cache.
-                ouvinte.uso(resposta.usage().inputTokens() + resposta.usage().cacheCreationInputTokens().orElse(0L),
-                        resposta.usage().outputTokens(), resposta.usage().cacheReadInputTokens().orElse(0L));
+                // Escrita e leitura do cache à parte: a escrita custa mais que a entrada; a leitura, uma fração.
+                ouvinte.uso(resposta.usage().inputTokens(), resposta.usage().outputTokens(),
+                        resposta.usage().cacheReadInputTokens().orElse(0L),
+                        resposta.usage().cacheCreationInputTokens().orElse(0L));
                 String parada = resposta.stopReason().map(StopReason::asString).orElse("end_turn");
                 if ("refusal".equals(parada)) {
                     return new RespostaTurno("RECUSA");
@@ -116,17 +140,18 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
                 }
                 // Append-only: a resposta inteira (com os blocos de raciocínio) volta como está.
                 conversa.add(resposta.toParam());
+                List<ToolUseBlock> usos = resposta.content().stream()
+                        .flatMap(bloco -> bloco.toolUse().stream())
+                        .toList();
+                // O lote inteiro de uma vez: o ouvinte decide o que pode rodar em paralelo.
+                List<ResultadoFerramenta> saidas = ouvinte.ferramentas(usos.stream()
+                        .map(uso -> new ChamadaFerramenta(uso.name(), inputJson(uso)))
+                        .toList());
                 List<ContentBlockParam> resultados = new ArrayList<>();
-                for (ContentBlock bloco : resposta.content()) {
-                    if (bloco.toolUse().isEmpty()) {
-                        continue;
-                    }
-                    ToolUseBlock uso = bloco.toolUse().get();
-                    ResultadoFerramenta r = ouvinte.cancelado()
-                            ? ResultadoFerramenta.falha("Cancelado pelo usuário.")
-                            : ouvinte.ferramenta(uso.name(), inputJson(uso));
+                for (int k = 0; k < usos.size(); k++) {
+                    ResultadoFerramenta r = saidas.get(k);
                     resultados.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
-                            .toolUseId(uso.id())
+                            .toolUseId(usos.get(k).id())
                             .content(r.conteudo())
                             .isError(r.erro())
                             .build()));
@@ -160,19 +185,21 @@ public class ClaudeLlmCliente implements ClienteLlm, DisposableBean {
         }
     }
 
-    private MessageCreateParams.Builder base(AssistantCredentials credenciais, Requisicao req) {
+    private MessageCreateParams.Builder base(String modelo, String esforco, Requisicao req) {
         List<Tool> tools = req.ferramentas().stream().map(ClaudeLlmCliente::tool).toList();
         MessageCreateParams.Builder b = MessageCreateParams.builder()
-                .model(credenciais.model())
+                .model(modelo)
                 .maxTokens(req.maxTokens())
-                // System e ferramentas são fixos: o breakpoint no system cacheia os dois (ordem tools → system).
+                // System e ferramentas são fixos e iguais para todos os usuários: o breakpoint no system cacheia os
+                // dois (ordem tools → system) por 1 hora, e conversas com pausa longa não pagam a escrita de novo.
                 .systemOfTextBlockParams(List.of(TextBlockParam.builder()
                         .text(req.systemPrompt())
-                        .cacheControl(CacheControlEphemeral.builder().build())
+                        .cacheControl(CacheControlEphemeral.builder().ttl(ttlPrefixo).build())
                         .build()))
-                // Cache automático do histórico, que cresce a cada volta do laço.
+                // Cache automático do histórico, que cresce a cada volta do laço. Fica no de 5 minutos: a API exige o
+                // TTL mais longo antes do mais curto, e é essa a ordem (prefixo primeiro).
                 .cacheControl(CacheControlEphemeral.builder().build())
-                .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(effort)).build());
+                .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(esforco)).build());
         tools.forEach(b::addTool);
         if (fallbackRecusa) {
             b.putAdditionalHeader("anthropic-beta", BETA_FALLBACK);

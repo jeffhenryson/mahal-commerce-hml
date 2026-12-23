@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorExce
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.domain.model.config.IntegrationTestResult;
 import com.cernecommerce.core.domain.model.config.ProvedorIa;
+import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.ChamadaFerramenta;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.FerramentaDef;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.MensagemHistorico;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.Ouvinte;
@@ -105,12 +106,15 @@ public class GeminiLlmCliente implements ClienteLlm, DisposableBean {
                     return new RespostaTurno("CONCLUIDO");
                 }
                 conversa.add(Content.builder().role("model").parts(resposta.partes()).build());
+                // O lote inteiro de uma vez: o ouvinte decide o que pode rodar em paralelo.
+                List<ResultadoFerramenta> saidas = ouvinte.ferramentas(chamadas.stream()
+                        .map(c -> new ChamadaFerramenta(c.name().orElse(""), argumentos(c)))
+                        .toList());
                 List<Part> respostas = new ArrayList<>();
-                for (FunctionCall chamada : chamadas) {
+                for (int k = 0; k < chamadas.size(); k++) {
+                    FunctionCall chamada = chamadas.get(k);
                     String nome = chamada.name().orElse("");
-                    ResultadoFerramenta r = ouvinte.cancelado()
-                            ? ResultadoFerramenta.falha("Cancelado pelo usuário.")
-                            : ouvinte.ferramenta(nome, argumentos(chamada));
+                    ResultadoFerramenta r = saidas.get(k);
                     FunctionResponse.Builder fr = FunctionResponse.builder()
                             .name(nome)
                             .response(Map.of(r.erro() ? "error" : "output", r.conteudo()));

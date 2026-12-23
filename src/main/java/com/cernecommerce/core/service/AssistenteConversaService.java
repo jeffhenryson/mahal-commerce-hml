@@ -188,6 +188,12 @@ public class AssistenteConversaService implements AssistenteConversaUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<AcaoPendente> acoes(String conversaId) {
+        return repository.listarAcoes(conversaId);
+    }
+
+    @Override
     @Transactional
     public Mensagem registrarRespostaAssistente(String mensagemId, String conversaId, String texto,
             String blocosJson, String linksJson, String provedor, String modelo) {

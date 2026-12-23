@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorExce
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.domain.model.config.IntegrationTestResult;
 import com.cernecommerce.core.domain.model.config.ProvedorIa;
+import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.ChamadaFerramenta;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.Ouvinte;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.Requisicao;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.RespostaTurno;
@@ -25,11 +26,16 @@ class RoteadorLlmAdapterTest {
 
     private final List<ProvedorIa> chamados = new ArrayList<>();
     private final List<String> textos = new ArrayList<>();
+    private final List<Integer> lotes = new ArrayList<>();
 
     private final Ouvinte ouvinte = new Ouvinte() {
         @Override public void texto(String delta) { textos.add(delta); }
         @Override public ResultadoFerramenta ferramenta(String nome, String inputJson) {
             return ResultadoFerramenta.ok("{}");
+        }
+        @Override public List<ResultadoFerramenta> ferramentas(List<ChamadaFerramenta> chamadas) {
+            lotes.add(chamadas.size());
+            return chamadas.stream().map(c -> ResultadoFerramenta.ok(c.nome())).toList();
         }
         @Override public boolean cancelado() { return false; }
     };
@@ -102,6 +108,25 @@ class RoteadorLlmAdapterTest {
 
         assertThatThrownBy(() -> roteador.conversar(requisicao(GPT, CLAUDE), ouvinte))
                 .isInstanceOf(AssistenteProvedorException.class);
+        assertThat(chamados).containsExactly(ProvedorIa.OPENAI);
+    }
+
+    @Test
+    void lote_de_ferramentas_chega_inteiro_ao_ouvinte_e_impede_a_reserva() {
+        List<ResultadoFerramenta> recebidos = new ArrayList<>();
+        RoteadorLlmAdapter roteador = new RoteadorLlmAdapter(List.of(
+                cliente(ProvedorIa.OPENAI, (c, o) -> {
+                    recebidos.addAll(o.ferramentas(List.of(new ChamadaFerramenta("a", "{}"),
+                            new ChamadaFerramenta("b", "{}"))));
+                    throw falha();
+                }),
+                cliente(ProvedorIa.ANTHROPIC, (c, o) -> new RespostaTurno("CONCLUIDO"))));
+
+        assertThatThrownBy(() -> roteador.conversar(requisicao(GPT, CLAUDE), ouvinte))
+                .isInstanceOf(AssistenteProvedorException.class);
+        // Um lote só, não duas chamadas soltas: é o ouvinte do turno que decide o paralelismo.
+        assertThat(lotes).containsExactly(2);
+        assertThat(recebidos).extracting(ResultadoFerramenta::conteudo).containsExactly("a", "b");
         assertThat(chamados).containsExactly(ProvedorIa.OPENAI);
     }
 

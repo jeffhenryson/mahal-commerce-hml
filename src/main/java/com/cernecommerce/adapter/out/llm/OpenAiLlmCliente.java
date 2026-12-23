@@ -4,6 +4,7 @@ import com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorExce
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.domain.model.config.IntegrationTestResult;
 import com.cernecommerce.core.domain.model.config.ProvedorIa;
+import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.ChamadaFerramenta;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.FerramentaDef;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.MensagemHistorico;
 import com.cernecommerce.core.ports.out.llm.AssistenteLlmPort.Ouvinte;
@@ -130,16 +131,18 @@ public class OpenAiLlmCliente implements ClienteLlm, DisposableBean {
                 }
                 // A mensagem do assistente com os tool_calls volta inteira antes dos resultados.
                 conversa.add(ChatCompletionMessageParam.ofAssistant(mensagem.toParam()));
-                for (ChatCompletionMessageToolCall chamada : chamadas) {
-                    if (!chamada.isFunction()) {
-                        continue;
-                    }
-                    ChatCompletionMessageFunctionToolCall funcao = chamada.asFunction();
-                    ResultadoFerramenta r = ouvinte.cancelado()
-                            ? ResultadoFerramenta.falha("Cancelado pelo usuário.")
-                            : ouvinte.ferramenta(funcao.function().name(), funcao.function().arguments());
+                List<ChatCompletionMessageFunctionToolCall> funcoes = chamadas.stream()
+                        .filter(ChatCompletionMessageToolCall::isFunction)
+                        .map(ChatCompletionMessageToolCall::asFunction)
+                        .toList();
+                // O lote inteiro de uma vez: o ouvinte decide o que pode rodar em paralelo.
+                List<ResultadoFerramenta> saidas = ouvinte.ferramentas(funcoes.stream()
+                        .map(f -> new ChamadaFerramenta(f.function().name(), f.function().arguments()))
+                        .toList());
+                for (int k = 0; k < funcoes.size(); k++) {
+                    ResultadoFerramenta r = saidas.get(k);
                     conversa.add(ChatCompletionMessageParam.ofTool(ChatCompletionToolMessageParam.builder()
-                            .toolCallId(funcao.id())
+                            .toolCallId(funcoes.get(k).id())
                             .content(r.erro() ? "ERRO: " + r.conteudo() : r.conteudo())
                             .build()));
                 }

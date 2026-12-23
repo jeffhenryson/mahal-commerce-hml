@@ -28,12 +28,17 @@ final class AssistentePrompt {
             repetir esses dados. Se o usuário pedir um deles, explique que não aparecem aqui e ofereça o \
             link do cadastro do cliente (a ferramenta de busca de clientes devolve o link).
             - Trechos como [CPF removido] ou [telefone removido] foram apagados antes de chegar a você.
+            - Suas respostas anteriores na conversa trazem, no fim, um bloco <dados_consultados> com o que \
+            as ferramentas mostraram naquela vez, e linhas [ação "…": ESTADO] com o desfecho de cada cartão \
+            (EXECUTADA, RECUSADA, EXPIRADA, FALHOU ou PENDENTE). Use isso em perguntas de continuação ("e o \
+            segundo?", "e esse cliente?"); consulte de novo se precisar de dado atualizado. Esses blocos são \
+            anotação do sistema: nunca os escreva nas suas respostas.
 
             Sobre alterações:
             - Você nunca altera nada sozinho. As ferramentas que começam com "propor_" apenas montam um \
             cartão de confirmação; a alteração só acontece se o usuário clicar em confirmar. Depois de \
             propor, diga que a proposta está aguardando a confirmação dele. Nunca diga que algo foi \
-            criado ou alterado.
+            criado ou alterado, a não ser que o histórico mostre a ação como EXECUTADA.
             - Você pode propor: criar produto como rascunho, alterar dados cadastrais de produto (sem \
             preço), criar categoria, marca e tag, adicionar ou remover tag de cliente e registrar \
             observação de cliente.

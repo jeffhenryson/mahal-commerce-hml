@@ -323,6 +323,108 @@ class AssistenteIT {
     }
 
     @Test
+    void historico_leva_os_dados_consultados_e_o_desfecho_das_acoes() throws Exception {
+        RequestPostProcessor quem = como("lembrador", "ASSISTENTE_USE", "CRM_CUSTOMER_READ", "CRM_CUSTOMER_MANAGE");
+        String id = novaConversa(quem);
+        String nome = "Tag hist " + UUID.randomUUID().toString().substring(0, 8);
+        roteiro((req, o) -> {
+            o.ferramenta("indicadores_crm", "{}");
+            o.ferramenta("propor_criar_tag", "{\"nome\":\"" + nome + "\"}");
+            o.texto("Veja os números; a tag aguarda confirmação.");
+            return new RespostaTurno("CONCLUIDO");
+        });
+        String acaoId = eventos(enviar(id, quem, "indicadores e crie a tag"), "acao").get(0).get("acaoId").asText();
+        mockMvc.perform(post("/assistente/acoes/" + acaoId + "/confirmar").with(quem))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultado").value(org.hamcrest.Matchers.containsString("(id ")));
+
+        List<Requisicao> pedidos = new ArrayList<>();
+        roteiro((req, o) -> {
+            pedidos.add(req);
+            return new RespostaTurno("CONCLUIDO");
+        });
+        enviar(id, quem, "e quantos clientes eram?");
+
+        assertThat(pedidos).singleElement().satisfies(req -> {
+            assertThat(req.historico()).hasSize(2);
+            assertThat(req.historico().get(0).doUsuario()).isTrue();
+            assertThat(req.historico().get(1).texto())
+                    .startsWith("Veja os números; a tag aguarda confirmação.")
+                    .contains("<dados_consultados>", "# CRM", "Clientes |")
+                    .contains("[ação \"", "EXECUTADA", nome);
+        });
+    }
+
+    @Test
+    void ferramentas_de_oportunidades_e_ficha_respondem_e_sku_inexistente_nao_quebra() throws Exception {
+        RequestPostProcessor quem = como("analista-crm", "ASSISTENTE_USE", "CRM_CUSTOMER_READ",
+                "ESTOQUE_PRODUCT_READ");
+        String id = novaConversa(quem);
+        List<ResultadoFerramenta> r = new ArrayList<>();
+        roteiro((req, o) -> {
+            r.add(o.ferramenta("oportunidades_crm", "{}"));
+            r.add(o.ferramenta("buscar_clientes", "{\"oportunidade\":\"aniversariantes\",\"aniversario\":\"7D\"}"));
+            r.add(o.ferramenta("ficha_produto", "{\"sku\":\"NAO-EXISTE-123\"}"));
+            r.add(o.ferramenta("buscar_produtos", "{\"sku\":\"NAO-EXISTE-123\"}"));
+            return new RespostaTurno("CONCLUIDO");
+        });
+
+        enviar(id, quem, "quem eu chamo hoje?");
+
+        assertThat(r).hasSize(4);
+        assertThat(r.get(0).erro()).as(r.get(0).conteudo()).isFalse();
+        assertThat(r.get(0).conteudo()).contains("\"paraChamarHoje\"").contains("\"cartoes\"");
+        assertThat(r.get(1).erro()).as(r.get(1).conteudo()).isFalse();
+        assertThat(r.get(1).conteudo()).contains("\"total\"");
+        assertThat(r.get(2).erro()).isTrue();
+        assertThat(r.get(2).conteudo()).contains("Nenhum produto com o SKU NAO-EXISTE-123");
+        // O SKU que não existe vira busca por texto, sem erro cru da exceção.
+        assertThat(r.get(3).erro()).as(r.get(3).conteudo()).isFalse();
+        assertThat(r.get(3).conteudo()).contains("Nenhum produto com o SKU NAO-EXISTE-123");
+    }
+
+    @Test
+    void lote_roda_as_consultas_juntas_como_o_usuario_e_as_propostas_depois_na_ordem_das_chamadas() throws Exception {
+        RequestPostProcessor quem = como("paralelo", "ASSISTENTE_USE", "CRM_CUSTOMER_READ", "CRM_CUSTOMER_MANAGE");
+        String id = novaConversa(quem);
+        String nome = "Tag lote " + UUID.randomUUID().toString().substring(0, 8);
+        List<ResultadoFerramenta> lote = new ArrayList<>();
+        List<ResultadoFerramenta> depois = new ArrayList<>();
+        roteiro((req, o) -> {
+            lote.addAll(o.ferramentas(List.of(
+                    new AssistenteLlmPort.ChamadaFerramenta("indicadores_crm", "{}"),
+                    new AssistenteLlmPort.ChamadaFerramenta("propor_criar_tag", "{\"nome\":\"" + nome + "\"}"),
+                    new AssistenteLlmPort.ChamadaFerramenta("listar_tags", "{}"),
+                    new AssistenteLlmPort.ChamadaFerramenta("nao_existe", "{}"),
+                    new AssistenteLlmPort.ChamadaFerramenta("buscar_clientes", "{}"))));
+            // A thread do turno continua com o usuário depois do lote (CallerRuns não pode limpar o contexto).
+            depois.add(o.ferramenta("listar_tags", "{}"));
+            return new RespostaTurno("CONCLUIDO");
+        });
+
+        String corpo = enviar(id, quem, "indicadores, tags, clientes e crie uma tag");
+
+        assertThat(lote).hasSize(5);
+        // As consultas passaram pelo @PreAuthorize como o usuário: sem o contexto, falhariam.
+        assertThat(lote.get(0).erro()).as(lote.get(0).conteudo()).isFalse();
+        assertThat(lote.get(0).conteudo()).contains("totalClientes");
+        assertThat(lote.get(1).conteudo()).contains("acaoId").contains("PENDENTE");
+        assertThat(lote.get(2).erro()).as(lote.get(2).conteudo()).isFalse();
+        assertThat(lote.get(2).conteudo()).contains("\"tags\"");
+        assertThat(lote.get(3).erro()).isTrue();
+        assertThat(lote.get(3).conteudo()).contains("desconhecida");
+        assertThat(lote.get(4).erro()).as(lote.get(4).conteudo()).isFalse();
+        assertThat(lote.get(4).conteudo()).contains("\"clientes\"");
+        assertThat(depois).singleElement().satisfies(r -> assertThat(r.erro()).as(r.conteudo()).isFalse());
+
+        // As três consultas começam juntas e terminam na ordem; a proposta vem depois.
+        assertThat(eventos(corpo, "etapa")).extracting(n -> n.get("id").asText() + ":" + n.get("estado").asText())
+                .containsExactly("t1:inicio", "t2:inicio", "t3:inicio", "t1:fim", "t2:fim", "t3:fim",
+                        "t4:inicio", "t4:fim", "t5:inicio", "t5:fim");
+        assertThat(eventos(corpo, "acao")).hasSize(1);
+    }
+
+    @Test
     void acao_sem_permissao_no_confirmar_falha_sem_executar() throws Exception {
         // Propôs com permissão; confirmou depois de perder a permissão: o @PreAuthorize decide.
         RequestPostProcessor comPermissao = como("gerente2", "ASSISTENTE_USE", "CRM_CUSTOMER_MANAGE");
@@ -823,6 +925,79 @@ class AssistenteIT {
 
         assertThat(metricas.find("assistente.turno.duracao").tag("resultado", "ok").tag("provedor", "ANTHROPIC")
                 .timer()).isNotNull();
+    }
+
+    /**
+     * O gasto mora num registro próprio (V246): sobrevive a "gerar de novo", a turno com erro e a apagar a conversa,
+     * e cada usuário vê o seu, só em tokens.
+     */
+    @Test
+    void uso_sobrevive_a_regerar_falhar_e_apagar_e_cada_um_ve_o_seu() throws Exception {
+        String usuario = "gastador" + System.nanoTime();
+        RequestPostProcessor quem = como(usuario, "ASSISTENTE_USE");
+        String id = novaConversa(quem);
+        List<Requisicao> pedidos = new java.util.concurrent.CopyOnWriteArrayList<>();
+        roteiro((req, o) -> {
+            pedidos.add(req);
+            o.uso(100, 20, 50, 10);
+            o.texto("ok");
+            return new RespostaTurno("CONCLUIDO", "ANTHROPIC", "claude-sonnet-5-5");
+        });
+
+        // Pergunta curta de consulta: candidata ao modelo leve. O fim traz o gasto do turno e o da conversa.
+        JsonNode fim = fim(enviar(id, quem, "quanto vendi hoje?"));
+        assertThat(pedidos.get(0).simples()).isTrue();
+        assertThat(fim.get("uso").get("tokensEntrada").asLong()).isEqualTo(100);
+        assertThat(fim.get("uso").get("tokensCache").asLong()).isEqualTo(50);
+        assertThat(fim.get("uso").get("tokensCacheEscrita").asLong()).isEqualTo(10);
+        assertThat(fim.get("uso").get("tokensNoLimite").asLong()).isEqualTo(130);
+        assertThat(fim.get("usoConversa").get("respostas").asLong()).isEqualTo(1);
+        assertThat(fim.get("usoConversa").has("custoEstimado")).as("sem INTEGRATION_MANAGE, só tokens").isFalse();
+
+        // "Gerar de novo" apaga a resposta anterior, mas não o gasto dela.
+        JsonNode fim2 = fim(enviar(id, quem, "compare as vendas de hoje com ontem", fim.get("perguntaId").asText()));
+        assertThat(pedidos.get(1).simples()).as("análise vai ao modelo principal").isFalse();
+        assertThat(fim2.get("usoConversa").get("respostas").asLong()).isEqualTo(2);
+        assertThat(fim2.get("usoConversa").get("tokensEntrada").asLong()).isEqualTo(200);
+        mockMvc.perform(get("/assistente/conversas/" + id).with(quem))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uso.respostas").value(2))
+                .andExpect(jsonPath("$.uso.tokensNoLimite").value(260))
+                .andExpect(jsonPath("$.mensagens[0].uso").doesNotExist())
+                .andExpect(jsonPath("$.mensagens[1].uso.tokensSaida").value(20))
+                .andExpect(jsonPath("$.mensagens[1].uso.respostas").doesNotExist());
+
+        // Turno que falha depois de gastar também conta, e o erro traz o gasto.
+        roteiro((req, o) -> {
+            o.uso(7, 0, 0);
+            throw new com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorException("fora do ar",
+                    false, null);
+        });
+        JsonNode erro = eventos(enviar(id, quem, "e ontem?"), "erro").get(0);
+        assertThat(erro.get("uso").get("tokensEntrada").asLong()).isEqualTo(7);
+        assertThat(erro.get("usoConversa").get("respostas").asLong()).isEqualTo(3);
+
+        // Apagar a conversa não devolve o gasto: o limite mensal não zera.
+        mockMvc.perform(delete("/assistente/conversas/" + id).with(quem)).andExpect(status().isNoContent());
+        mockMvc.perform(get("/assistente/uso/meu").with(quem))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mes").isNotEmpty())
+                .andExpect(jsonPath("$.uso.respostas").value(3))
+                .andExpect(jsonPath("$.uso.tokensEntrada").value(207))
+                .andExpect(jsonPath("$.uso.tokensSaida").value(40))
+                .andExpect(jsonPath("$.uso.tokensNoLimite").value(267))
+                .andExpect(jsonPath("$.uso.custoEstimado").doesNotExist());
+        integracao.updateMonthlyTokenLimit(267L, "admin");
+        mockMvc.perform(post("/assistente/conversas/" + novaConversa(quem) + "/mensagens").with(quem)
+                        .accept(MediaType.TEXT_EVENT_STREAM).contentType(MediaType.APPLICATION_JSON)
+                        .content(corpoMensagem("mais uma", null)))
+                .andExpect(status().isConflict());
+
+        // Cada um vê o seu.
+        mockMvc.perform(get("/assistente/uso/meu").with(como("outro" + System.nanoTime(), "ASSISTENTE_USE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uso.respostas").value(0));
+        mockMvc.perform(get("/assistente/uso/meu?mes=2026-13").with(quem)).andExpect(status().isBadRequest());
     }
 
     @Autowired private com.cernecommerce.core.ports.in.RoleUseCase roleUseCase;

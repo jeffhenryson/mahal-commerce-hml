@@ -41,12 +41,35 @@ public final class FerramentaSupport {
         }
     }
 
+    /**
+     * O JSON que vai ao modelo, sem dados pessoais e sem campos nulos: cada {@code "campo":null} é token pago em
+     * toda volta do laço e não diz nada ao modelo.
+     */
     public static String json(Object valor) {
         try {
-            return PiiSanitizer.limpar(MAPPER.writeValueAsString(valor));
+            JsonNode arvore = MAPPER.valueToTree(valor);
+            return PiiSanitizer.limpar(MAPPER.writeValueAsString(semNulos(arvore)));
         } catch (Exception ex) {
             throw new IllegalStateException("Falha ao serializar o resultado da ferramenta", ex);
         }
+    }
+
+    /** Tira campos nulos de objetos, em qualquer nível. Nulos dentro de listas ficam (mudariam as posições). */
+    static JsonNode semNulos(JsonNode no) {
+        if (no instanceof ObjectNode objeto) {
+            java.util.Iterator<Map.Entry<String, JsonNode>> campos = objeto.fields();
+            while (campos.hasNext()) {
+                Map.Entry<String, JsonNode> campo = campos.next();
+                if (campo.getValue() == null || campo.getValue().isNull()) {
+                    campos.remove();
+                } else {
+                    semNulos(campo.getValue());
+                }
+            }
+        } else if (no != null && no.isArray()) {
+            no.forEach(FerramentaSupport::semNulos);
+        }
+        return no;
     }
 
     public static ObjectNode objeto() {

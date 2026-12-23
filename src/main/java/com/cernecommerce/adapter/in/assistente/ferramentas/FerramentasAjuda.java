@@ -32,7 +32,7 @@ public class FerramentasAjuda implements ProvedorFerramentas {
             new Tela("indicadores", "/app/indicadores/vendas", "Análise de vendas por período, canal e produto."),
             new Tela("central de pedidos", "/app/central-pedidos", "Pedidos do app e do QR da mesa em tempo real."),
             new Tela("salao", "/app/salao/mesas", "Mesas do salão e sessões em andamento."),
-            new Tela("clientes", "/app/crm/clientes", "Base de clientes, ficha, tags, observações e segmentos (RFM)."),
+            new Tela("clientes", "/app/crm/clientes", "Base de clientes, ficha, tags, observações, segmentos (RFM) e oportunidades (quem chamar)."),
             new Tela("cashback", "/app/crm/cashback", "Regras e saldos de cashback."),
             new Tela("compras", "/app/compras", "Pedidos de compra, fornecedores e recebimento de mercadoria."),
             new Tela("financeiro", "/app/financeiro", "Fluxo de caixa e recebíveis."),

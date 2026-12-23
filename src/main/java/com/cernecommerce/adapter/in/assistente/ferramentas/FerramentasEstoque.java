@@ -8,6 +8,7 @@ import com.cernecommerce.adapter.in.assistente.FerramentaSupport.EntradaInvalida
 import com.cernecommerce.adapter.in.assistente.ProvedorFerramentas;
 import com.cernecommerce.adapter.in.assistente.ResultadoFerramenta;
 import com.cernecommerce.adapter.in.controller.EstoqueController;
+import com.cernecommerce.adapter.in.controller.FichaProdutoController;
 import com.cernecommerce.adapter.in.dtos.request.BrandRequest;
 import com.cernecommerce.adapter.in.dtos.request.CategoryRequest;
 import com.cernecommerce.adapter.in.dtos.request.ProductPatchRequest;
@@ -21,11 +22,13 @@ import com.cernecommerce.adapter.in.dtos.response.EstoqueSummaryResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.ProductResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.StockBalanceResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.WarehouseResponseDTO;
+import com.cernecommerce.core.domain.exception.estoque.ProductNotFoundException;
 import com.cernecommerce.core.domain.model.PageResult;
 import com.cernecommerce.core.domain.model.SortDirection;
 import com.cernecommerce.core.domain.model.estoque.MeasurementUnit;
 import com.cernecommerce.core.domain.model.estoque.ProductSortField;
 import com.cernecommerce.core.domain.model.estoque.ProductStatus;
+import com.cernecommerce.core.domain.model.estoque.ficha.ResumoProduto;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -57,9 +60,11 @@ public class FerramentasEstoque implements ProvedorFerramentas {
     private static final String UNIDADES = "UN, CX, KG, G, L, ML, PCT ou DZ";
 
     private final EstoqueController estoque;
+    private final FichaProdutoController ficha;
 
-    public FerramentasEstoque(EstoqueController estoque) {
+    public FerramentasEstoque(EstoqueController estoque, FichaProdutoController ficha) {
         this.estoque = estoque;
+        this.ficha = ficha;
     }
 
     @Override
@@ -84,6 +89,14 @@ public class FerramentasEstoque implements ProvedorFerramentas {
                                 "deposito", str("Código do depósito; sem ele, o primeiro ativo"),
                                 "limite", inteiro("Quantos saldos listar sem SKU (1 a 30, padrão 15)"))),
                         this::consultarEstoque),
+                new Ferramenta("ficha_produto", "Consultando a ficha do produto",
+                        "Ficha de um produto pelo SKU (do produto, de uma variação ou de uma sessão): preço, "
+                                + "custo e margem (se o usuário puder ver), situação (ativo, em teste, promoção), "
+                                + "saldo e disponível, variações, giro dos últimos 30 dias (cobertura em dias, "
+                                + "ritmo semanal, ponto de reposição, sugestão de compra), última entrada e última "
+                                + "venda. Use buscar_produtos antes se não souber o SKU.",
+                        schema(props("sku", str("SKU do produto, da variação ou da sessão")), "sku"),
+                        this::fichaProduto),
                 new Ferramenta("resumo_estoque", "Consultando resumo do estoque",
                         "Números gerais do catálogo: total de produtos e variações, valor do estoque a custo, "
                                 + "alertas de estoque baixo e a categoria com mais produtos.",
@@ -144,19 +157,33 @@ public class FerramentasEstoque implements ProvedorFerramentas {
 
     private ResultadoFerramenta buscarProdutos(JsonNode in) {
         String sku = texto(in, "sku", 50);
-        List<ProductResponseDTO> produtos;
-        long total;
+        String busca = texto(in, "busca", 100);
+        List<ProductResponseDTO> produtos = null;
+        long total = 0;
+        boolean aproximada = false;
+        String skuInexistente = null;
         if (sku != null) {
-            produtos = List.of(corpo(estoque.getProduct(sku)));
-            total = 1;
-        } else {
+            try {
+                produtos = List.of(corpo(estoque.getProduct(sku)));
+                total = 1;
+            } catch (ProductNotFoundException ex) {
+                // O modelo às vezes manda um nome no campo sku: cai na busca por texto em vez de falhar.
+                skuInexistente = sku;
+                if (busca == null) {
+                    busca = sku;
+                }
+            }
+        }
+        if (produtos == null) {
             com.cernecommerce.adapter.in.dtos.response.ProductPageResponseDTO page =
                     corpo(estoque.listProducts(0, limite(in, 10, 20),
-                    texto(in, "busca", 100), texto(in, "categoria", 100), texto(in, "marca", 100), null, null, null,
+                    busca, texto(in, "categoria", 100), texto(in, "marca", 100), null, null, null,
                     enumOpcional(in, "status", ProductStatus.class), null, null, null,
-                    ProductSortField.NAME, SortDirection.ASC, null));
+                    // Com texto, a mesma ordem da busca do catálogo (nota, vendas de 30 dias, nome).
+                    busca == null ? ProductSortField.NAME : ProductSortField.RELEVANCIA, SortDirection.ASC, null));
             produtos = page.content();
             total = page.totalElements();
+            aproximada = page.aproximada();
         }
         ArrayNode itens = objeto().arrayNode();
         List<List<String>> linhas = new ArrayList<>();
@@ -176,6 +203,13 @@ public class FerramentasEstoque implements ProvedorFerramentas {
                     preco == null ? "—" : preco, ou(p.getStatus())));
         }
         ObjectNode saida = objeto().put("total", total);
+        if (skuInexistente != null) {
+            saida.put("observacao", "Nenhum produto com o SKU " + skuInexistente + "; resultado da busca por texto.");
+        }
+        if (aproximada) {
+            saida.put("aproximada", true);
+            saida.put("observacao_busca", "Nada exato: resultados aproximados (erro de digitação tolerado).");
+        }
         saida.set("produtos", itens);
         ResultadoFerramenta r = ResultadoFerramenta.ok(json(saida));
         if (!linhas.isEmpty()) {
@@ -188,6 +222,87 @@ public class FerramentasEstoque implements ProvedorFerramentas {
             r = r.comLink(link("Ver produto", "/app/estoque/produtos/" + produtos.get(0).getSku() + "/editar"));
         }
         return r;
+    }
+
+    private ResultadoFerramenta fichaProduto(JsonNode in) {
+        String sku = textoObrigatorio(in, "sku", 50);
+        ResumoProduto f;
+        try {
+            f = corpo(ficha.resumo(sku, null, autenticacao()));
+        } catch (ProductNotFoundException ex) {
+            return ResultadoFerramenta.falha("Nenhum produto com o SKU " + sku + ". Use buscar_produtos para achar o SKU.");
+        }
+        ObjectNode saida = objeto()
+                .put("tipo", f.tipo() == null ? null : f.tipo().name())
+                .put("sku", f.sku())
+                .put("produtoSku", f.produtoSku())
+                .put("nome", f.nome())
+                .put("variacao", f.rotulo())
+                .put("categoria", f.categoria())
+                .put("marca", f.marca())
+                .put("preco", dinheiro(f.preco()))
+                .put("precoOriginal", f.precoOriginal() == null ? null : dinheiro(f.precoOriginal()))
+                .put("custo", f.custo() == null ? null : dinheiro(f.custo()))
+                .put("margem", f.margemPercent() == null ? null : percentual(f.margemPercent()))
+                .put("ultimaEntrada", f.ultimaEntradaEm() == null ? null : dataHora(f.ultimaEntradaEm()))
+                .put("ultimaVenda", f.ultimaVendaEm() == null ? null : dataHora(f.ultimaVendaEm()));
+        List<List<String>> linhas = new ArrayList<>();
+        linhas.add(List.of("Preço", dinheiro(f.preco())));
+        if (f.custo() != null) {
+            linhas.add(List.of("Custo", dinheiro(f.custo())));
+        }
+        if (f.margemPercent() != null) {
+            linhas.add(List.of("Margem", percentual(f.margemPercent())));
+        }
+        if (f.status() != null) {
+            saida.putObject("situacao")
+                    .put("ativo", f.status().ativo())
+                    .put("arquivado", f.status().arquivado())
+                    .put("emTeste", f.status().emTeste())
+                    .put("promocao", f.status().promocao());
+        }
+        if (f.estoque() != null) {
+            saida.putObject("estoque")
+                    .put("saldo", quantidade(f.estoque().saldo()))
+                    .put("disponivel", quantidade(f.estoque().disponivel()))
+                    .put("unidade", f.estoque().unidade());
+            linhas.add(List.of("Disponível", quantidade(f.estoque().disponivel())
+                    + (f.estoque().unidade() == null ? "" : " " + f.estoque().unidade())));
+        }
+        if (f.giro() != null) {
+            ResumoProduto.GiroProduto g = f.giro();
+            saida.putObject("giro30d")
+                    .put("coberturaDias", g.coberturaDias() == null ? null : quantidade(g.coberturaDias()))
+                    .put("ritmoSemanal", g.ritmoSemanal() == null ? null : quantidade(g.ritmoSemanal()))
+                    .put("pontoReposicao", g.pontoReposicao() == null ? null : quantidade(g.pontoReposicao()))
+                    .put("sugestaoCompra", g.sugestaoCompra() == null ? null : quantidade(g.sugestaoCompra()));
+            if (g.coberturaDias() != null) {
+                linhas.add(List.of("Cobertura", quantidade(g.coberturaDias()) + " dias"));
+            }
+            if (g.ritmoSemanal() != null) {
+                linhas.add(List.of("Ritmo semanal", quantidade(g.ritmoSemanal())));
+            }
+        }
+        if (f.teste() != null) {
+            saida.putObject("teste")
+                    .put("dia", f.teste().diaAtual())
+                    .put("prazoDias", f.teste().prazoDias())
+                    .put("percentVendido", f.teste().percentVendido() == null ? null
+                            : percentual(f.teste().percentVendido()));
+        }
+        ArrayNode variacoes = saida.putArray("variacoes");
+        f.variantes().stream().limit(20).forEach(v -> variacoes.add(objeto()
+                .put("sku", v.sku())
+                .put("rotulo", v.rotulo())
+                .put("preco", v.preco() == null ? null : dinheiro(v.preco()))
+                .put("saldo", v.saldo() == null ? null : quantidade(v.saldo()))
+                .put("ativo", v.ativo())));
+        String titulo = f.nome() + (f.rotulo() == null ? "" : " · " + f.rotulo());
+        ResultadoFerramenta r = ResultadoFerramenta.ok(json(saida))
+                .comBloco(AssistenteBlocoDTO.tabela(titulo, List.of(AssistenteColunaDTO.de("Indicador"),
+                        AssistenteColunaDTO.sensivel("Valor")), linhas));
+        String paraLink = f.produtoSku() == null ? null : f.produtoSku();
+        return paraLink == null ? r : r.comLink(link("Ver produto", "/app/estoque/produtos/" + paraLink + "/editar"));
     }
 
     private ResultadoFerramenta consultarEstoque(JsonNode in) {
@@ -397,7 +512,7 @@ public class FerramentasEstoque implements ProvedorFerramentas {
             req.setBarcode(p.get("codigoBarras").asText());
         }
         ProductResponseDTO criado = corpo(estoque.createProduct(req, autenticacao()));
-        return new Execucao("Produto " + criado.getName() + " criado como rascunho.",
+        return new Execucao("Produto " + criado.getName() + " (SKU " + criado.getSku() + ") criado como rascunho.",
                 List.of(link("Abrir produto", "/app/estoque/produtos/" + criado.getSku() + "/editar")));
     }
 

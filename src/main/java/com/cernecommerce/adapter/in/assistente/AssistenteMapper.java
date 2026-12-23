@@ -9,12 +9,15 @@ import com.cernecommerce.adapter.in.dtos.response.AssistenteConversaResumoDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteFeedbackDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteLinkDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteMensagemDTO;
+import com.cernecommerce.adapter.in.dtos.response.AssistenteTokensDTO;
 import com.cernecommerce.core.domain.model.assistente.AcaoPendente;
 import com.cernecommerce.core.domain.model.assistente.Conversa;
 import com.cernecommerce.core.domain.model.assistente.ConversaDetalhe;
 import com.cernecommerce.core.domain.model.assistente.EstadoAcao;
 import com.cernecommerce.core.domain.model.assistente.Mensagem;
 import com.cernecommerce.core.domain.model.assistente.PapelMensagem;
+import com.cernecommerce.core.domain.model.assistente.UsoConversa;
+import com.cernecommerce.core.domain.model.assistente.UsoTokens;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.time.Instant;
@@ -40,18 +43,25 @@ public final class AssistenteMapper {
     }
 
     public static AssistenteConversaDTO detalhe(ConversaDetalhe d, Instant agora, boolean turnoEmAndamento) {
+        return detalhe(d, agora, turnoEmAndamento, UsoConversa.VAZIO);
+    }
+
+    /** Com o gasto da conversa e de cada resposta. */
+    public static AssistenteConversaDTO detalhe(ConversaDetalhe d, Instant agora, boolean turnoEmAndamento,
+            UsoConversa uso) {
         Map<String, List<AcaoPendente>> porMensagem = d.acoes().stream()
                 .collect(Collectors.groupingBy(AcaoPendente::mensagemId));
         List<AssistenteMensagemDTO> mensagens = d.mensagens().stream()
-                .map(m -> mensagem(m, porMensagem.getOrDefault(m.id(), List.of()), agora))
+                .map(m -> mensagem(m, porMensagem.getOrDefault(m.id(), List.of()), agora, uso.porMensagem().get(m.id())))
                 .toList();
-        return new AssistenteConversaDTO(d.conversa().id(), d.conversa().titulo(), mensagens, turnoEmAndamento);
+        return new AssistenteConversaDTO(d.conversa().id(), d.conversa().titulo(), mensagens, turnoEmAndamento,
+                AssistenteTokensDTO.de(uso));
     }
 
-    static AssistenteMensagemDTO mensagem(Mensagem m, List<AcaoPendente> acoes, Instant agora) {
+    static AssistenteMensagemDTO mensagem(Mensagem m, List<AcaoPendente> acoes, Instant agora, UsoTokens uso) {
         return new AssistenteMensagemDTO(m.id(), m.papel().api(), m.texto(), blocos(m.blocosJson()),
                 links(m.linksJson()), acoes.stream().map(a -> acao(a, agora)).toList(), m.provedor(), m.modelo(),
-                m.criadaEm(), feedback(m));
+                m.criadaEm(), feedback(m), uso == null ? null : AssistenteTokensDTO.de(uso));
     }
 
     static AssistenteFeedbackDTO feedback(Mensagem m) {

@@ -9,6 +9,7 @@ import com.cernecommerce.adapter.in.assistente.PiiSanitizer;
 import com.cernecommerce.adapter.in.assistente.ProvedorFerramentas;
 import com.cernecommerce.adapter.in.assistente.ResultadoFerramenta;
 import com.cernecommerce.adapter.in.controller.CrmController;
+import com.cernecommerce.adapter.in.controller.OportunidadeController;
 import com.cernecommerce.adapter.in.dtos.request.AssociateTagRequest;
 import com.cernecommerce.adapter.in.dtos.request.CustomerNoteRequest;
 import com.cernecommerce.adapter.in.dtos.request.TagRequest;
@@ -21,6 +22,9 @@ import com.cernecommerce.adapter.in.dtos.response.TagResponseDTO;
 import com.cernecommerce.adapter.in.dtos.response.TagSummaryResponseDTO;
 import com.cernecommerce.core.domain.model.PageResult;
 import com.cernecommerce.core.domain.model.crm.CustomerStage;
+import com.cernecommerce.core.domain.model.crm.DadosOportunidade;
+import com.cernecommerce.core.domain.model.crm.Oportunidade;
+import com.cernecommerce.core.domain.model.crm.PainelOportunidades;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -47,10 +51,15 @@ public class FerramentasCrm implements ProvedorFerramentas {
     static final String NOTA_CLIENTE = "NOTA_CLIENTE";
 
     private final CrmController crm;
+    private final OportunidadeController oportunidades;
 
-    public FerramentasCrm(CrmController crm) {
+    public FerramentasCrm(CrmController crm, OportunidadeController oportunidades) {
         this.crm = crm;
+        this.oportunidades = oportunidades;
     }
+
+    private static final String[] CODIGOS_OPORTUNIDADE = java.util.Arrays.stream(Oportunidade.values())
+            .map(Oportunidade::codigo).toArray(String[]::new);
 
     /** Ficha do cliente no admin (a lista do CRM abre a ficha pelo parâmetro {@code cliente}). */
     static String rotaCliente(long id) {
@@ -61,17 +70,29 @@ public class FerramentasCrm implements ProvedorFerramentas {
     public List<Ferramenta> ferramentas() {
         return List.of(
                 new Ferramenta("buscar_clientes", "Consultando clientes",
-                        "Busca clientes por parte do nome, estágio ou tag. Devolve id, nome, estágio, segmento, "
-                                + "tags, pedidos, ticket médio, LTV e última compra. Nunca traz contato nem "
-                                + "documentos: para isso, mande o link do cadastro.",
+                        "Busca clientes por parte do nome, estágio, tag ou oportunidade (as listas de quem "
+                                + "chamar: aniversariantes, primeira-compra, resgatar, atrasados etc.). Devolve id, "
+                                + "nome, estágio, segmento, nível, RFM, tags, pedidos, ticket médio, LTV, última "
+                                + "compra, próxima compra esperada, último contato e se aceita mensagens. Nunca traz "
+                                + "contato, documentos nem data de nascimento: para isso, mande o link do cadastro.",
                         schema(props(
                                 "busca", str("Parte do nome do cliente"),
                                 "clienteId", inteiro("Id do cliente, para ver um só"),
                                 "estagio", enumeracao("Estágio no funil", "NOVO_LEAD", "EM_ATENDIMENTO",
                                         "QUALIFICADO", "CLIENTE_ATIVO", "INATIVO"),
                                 "tagId", inteiro("Só clientes com esta tag"),
+                                "oportunidade", enumeracao("Só quem está nesta lista de oportunidade, na ordem "
+                                        + "dela", CODIGOS_OPORTUNIDADE),
+                                "aniversario", enumeracao("Só com oportunidade=aniversariantes: hoje, próximos 7 "
+                                        + "dias ou mês (padrão)", "HOJE", "7D", "MES"),
                                 "limite", inteiro("Quantos clientes (1 a 20, padrão 10)"))),
                         this::buscarClientes),
+                new Ferramenta("oportunidades_crm", "Consultando oportunidades",
+                        "Painel de oportunidades do CRM (quem chamar): para cada lista, quantos clientes, valor "
+                                + "em jogo, os 3 primeiros e o retorno dos contatos feitos no mês; mais o cadastro "
+                                + "incompleto. Para ver a lista inteira, use buscar_clientes com oportunidade.",
+                        schema(Map.of()),
+                        in -> painelOportunidades()),
                 new Ferramenta("listar_tags", "Consultando tags",
                         "Lista as tags de cliente com id, nome e quantos clientes têm cada uma.",
                         schema(Map.of()),
@@ -125,9 +146,13 @@ public class FerramentasCrm implements ProvedorFerramentas {
         } else {
             CustomerStage estagio = enumOpcional(in, "estagio", CustomerStage.class);
             Long tagId = numero(in, "tagId");
+            String oportunidade = texto(in, "oportunidade", 30);
+            String aniversario = oportunidade == null ? null : texto(in, "aniversario", 5);
+            // Com oportunidade, sem sort: vale a ordem da lista (quem chamar primeiro).
             PageResult<CustomerResponseDTO> page = corpo(crm.listCustomers(texto(in, "busca", 100),
                     estagio == null ? null : List.of(estagio), null, null, tagId == null ? null : List.of(tagId),
-                    null, "nome", "ASC", null, null, null, null, 0, limite(in, 10, 20), null));
+                    null, oportunidade == null ? "nome" : null, oportunidade == null ? "ASC" : null, null, null,
+                    oportunidade, aniversario, 0, limite(in, 10, 20), autenticacao()));
             clientes = page.content();
             total = page.totalElements();
         }
@@ -142,7 +167,33 @@ public class FerramentasCrm implements ProvedorFerramentas {
                     .put("pedidos", c.getPedidosCount())
                     .put("ticketMedio", dinheiro(c.getTicketMedio()))
                     .put("ltv", dinheiro(c.getLtv()))
-                    .put("ultimaCompra", c.getUltimaCompraEm() == null ? null : dataHora(c.getUltimaCompraEm()));
+                    .put("ultimaCompra", c.getUltimaCompraEm() == null ? null : dataHora(c.getUltimaCompraEm()))
+                    .put("nivel", c.getNivel() == null ? null : c.getNivel().name())
+                    .put("rfm", c.getRfm() == null || c.getRfm().segmento() == null ? null
+                            : c.getRfm().segmento().name())
+                    .put("proximaCompraEsperada", c.getProximaCompraEsperada() == null ? null
+                            : data(c.getProximaCompraEsperada()))
+                    .put("aceitaMensagens", c.isAceitaMensagens());
+            if (c.getUltimoContato() != null && c.getUltimoContato().em() != null) {
+                cliente.put("ultimoContato", dataHora(c.getUltimoContato().em())
+                        + (c.getUltimoContato().canal() == null ? "" : " por " + c.getUltimoContato().canal().name())
+                        + (c.getUltimoContato().oportunidade() == null ? ""
+                                : " (" + c.getUltimoContato().oportunidade() + ")"));
+            }
+            DadosOportunidade op = c.getOportunidade();
+            if (op != null) {
+                ObjectNode o = cliente.putObject("oportunidade");
+                o.put("diasSemComprar", op.diasSemComprar());
+                o.put("diasAtraso", op.diasAtraso());
+                o.put("gasto90d", dinheiro(op.gasto90d()));
+                o.put("pedidos90d", op.pedidos90d());
+                if (op.faltaParaTopo() != null) {
+                    o.put("faltaParaTopo", dinheiro(op.faltaParaTopo()));
+                }
+                if (op.produtoFavorito() != null) {
+                    o.put("produtoFavorito", op.produtoFavorito().nome());
+                }
+            }
             ArrayNode tags = cliente.putArray("tags");
             if (c.getTags() != null) {
                 c.getTags().forEach(tags::add);
@@ -164,6 +215,46 @@ public class FerramentasCrm implements ProvedorFerramentas {
             r = r.comLink(link("Ver cliente", rotaCliente(clientes.get(0).getId())));
         }
         return r;
+    }
+
+    private ResultadoFerramenta painelOportunidades() {
+        PainelOportunidades p = corpo(oportunidades.painel(autenticacao()));
+        ArrayNode cartoes = objeto().arrayNode();
+        List<List<String>> linhas = new ArrayList<>();
+        for (PainelOportunidades.CartaoOportunidade c : p.cartoes()) {
+            ObjectNode cartao = objeto()
+                    .put("oportunidade", c.oportunidade())
+                    .put("quantidade", c.quantidade())
+                    .put("valor", c.valor() == null ? null : dinheiro(c.valor()));
+            ArrayNode primeiros = cartao.putArray("primeiros");
+            c.clientes().forEach(cl -> primeiros.add(objeto().put("id", cl.id()).put("nome", cl.nome())));
+            if (c.retorno() != null) {
+                cartao.putObject("retornoNoMes")
+                        .put("contatados", c.retorno().contatados())
+                        .put("voltaram", c.retorno().voltaram())
+                        .put("valor", dinheiro(c.retorno().valor()));
+            }
+            cartoes.add(cartao);
+            linhas.add(List.of(c.oportunidade(), String.valueOf(c.quantidade()),
+                    c.valor() == null ? "—" : dinheiro(c.valor()),
+                    c.retorno() == null ? "—" : c.retorno().voltaram() + " de " + c.retorno().contatados()));
+        }
+        ObjectNode saida = objeto().put("paraChamarHoje", p.contadorMenu());
+        saida.set("cartoes", cartoes);
+        if (p.cadastro() != null) {
+            saida.putObject("cadastroIncompleto")
+                    .put("semAniversario", p.cadastro().semAniversario())
+                    .put("nuncaCompraram", p.cadastro().nuncaCompraram())
+                    .put("duplicados", p.cadastro().duplicados())
+                    .put("semTelefone", p.cadastro().semTelefone());
+        }
+        ResultadoFerramenta r = ResultadoFerramenta.ok(json(saida));
+        if (!linhas.isEmpty()) {
+            r = r.comBloco(AssistenteBlocoDTO.tabela("Oportunidades", List.of(AssistenteColunaDTO.de("Lista"),
+                    AssistenteColunaDTO.de("Clientes"), AssistenteColunaDTO.sensivel("Valor"),
+                    AssistenteColunaDTO.de("Voltaram no mês")), linhas));
+        }
+        return r.comLink(link("Abrir CRM", "/app/crm/clientes"));
     }
 
     private ResultadoFerramenta listarTags() {
@@ -254,7 +345,7 @@ public class FerramentasCrm implements ProvedorFerramentas {
         TagRequest req = new TagRequest();
         req.setNome(p.get("nome").asText());
         TagResponseDTO criada = corpo(crm.createTag(req, autenticacao()));
-        return new Execucao("Tag " + criada.getNome() + " criada.", List.of());
+        return new Execucao("Tag " + criada.getNome() + " (id " + criada.getId() + ") criada.", List.of());
     }
 
     private Execucao tagCliente(JsonNode p) {

@@ -49,6 +49,28 @@ public class AsyncConfig implements AsyncConfigurer {
         return executor;
     }
 
+    /**
+     * Ferramentas de leitura do assistente que o modelo pede juntas numa resposta. Separado do executor dos
+     * turnos: um turno esperando tarefas enfileiradas atrás de outros turnos travaria. Cheio, roda na própria
+     * thread do turno (CallerRuns): fica sequencial, mas nunca falha. Poucas threads de propósito: cada consulta
+     * segura uma conexão do Hikari (10 por padrão), dividido com a API inteira.
+     */
+    @Bean(name = "assistenteFerramentasExecutor")
+    public ThreadPoolTaskExecutor assistenteFerramentasExecutor(
+            @Value("${assistente.ferramentas.executor.core-size:3}") int coreSize,
+            @Value("${assistente.ferramentas.executor.max-size:3}") int maxSize,
+            @Value("${assistente.ferramentas.executor.queue-capacity:16}") int queueCapacity) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(coreSize);
+        executor.setMaxPoolSize(maxSize);
+        executor.setQueueCapacity(queueCapacity);
+        executor.setThreadNamePrefix("assistente-ferramenta-");
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(false);
+        executor.initialize();
+        return executor;
+    }
+
     @Bean(name = "taskExecutor")
     @Override
     public Executor getAsyncExecutor() {

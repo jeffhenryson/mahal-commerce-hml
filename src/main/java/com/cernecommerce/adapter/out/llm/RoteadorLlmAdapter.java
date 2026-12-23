@@ -46,6 +46,7 @@ public class RoteadorLlmAdapter implements AssistenteLlmPort {
         for (int i = 0; i < cadeia.size(); i++) {
             AssistantCredentials credenciais = cadeia.get(i);
             Vigia vigia = new Vigia(ouvinte);
+            ouvinte.emUso(credenciais.provedor().name(), credenciais.model());
             try {
                 return cliente(credenciais.provedor()).conversar(credenciais, requisicao, vigia).com(credenciais);
             } catch (AssistenteProvedorException ex) {
@@ -97,6 +98,13 @@ public class RoteadorLlmAdapter implements AssistenteLlmPort {
         }
 
         @Override
+        public List<ResultadoFerramenta> ferramentas(List<ChamadaFerramenta> chamadas) {
+            // Repassa o lote inteiro: o default faria uma de cada vez e perderia o paralelismo do turno.
+            emitiu |= !chamadas.isEmpty();
+            return destino.ferramentas(chamadas);
+        }
+
+        @Override
         public boolean cancelado() {
             return destino.cancelado();
         }
@@ -105,6 +113,16 @@ public class RoteadorLlmAdapter implements AssistenteLlmPort {
         public void uso(long entrada, long saida, long cache) {
             // Não conta como "emitiu": a reserva ainda pode entrar se nada chegou ao usuário.
             destino.uso(entrada, saida, cache);
+        }
+
+        @Override
+        public void uso(long entrada, long saida, long cache, long cacheEscrita) {
+            destino.uso(entrada, saida, cache, cacheEscrita);
+        }
+
+        @Override
+        public void emUso(String provedor, String modelo) {
+            destino.emUso(provedor, modelo);
         }
     }
 }

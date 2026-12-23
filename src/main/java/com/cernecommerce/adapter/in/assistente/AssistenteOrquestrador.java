@@ -4,13 +4,15 @@ import com.cernecommerce.adapter.in.assistente.FerramentaSupport.EntradaInvalida
 import com.cernecommerce.adapter.in.dtos.response.AssistenteAcaoDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteBlocoDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteLinkDTO;
+import com.cernecommerce.adapter.in.dtos.response.AssistenteTokensDTO;
 import com.cernecommerce.core.domain.exception.assistente.AssistenteNaoConfiguradoException;
 import com.cernecommerce.core.domain.exception.assistente.AssistenteOcupadoException;
 import com.cernecommerce.core.domain.exception.assistente.AssistenteProvedorException;
 import com.cernecommerce.core.domain.model.assistente.AcaoPendente;
 import com.cernecommerce.core.domain.model.assistente.Mensagem;
-import com.cernecommerce.core.domain.model.assistente.PapelMensagem;
 import com.cernecommerce.core.domain.model.assistente.PerguntaRegistrada;
+import com.cernecommerce.core.domain.model.assistente.RegistroUso;
+import com.cernecommerce.core.domain.model.assistente.UsoConversa;
 import com.cernecommerce.core.domain.model.assistente.UsoTokens;
 import com.cernecommerce.core.domain.model.config.AssistantCredentials;
 import com.cernecommerce.core.ports.in.AssistantIntegrationUseCase;
@@ -46,15 +48,21 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * Conduz um turno do assistente: valida tudo o que pode falhar ainda no request (para responder
@@ -73,6 +81,11 @@ public class AssistenteOrquestrador {
 
     private static final Logger log = LoggerFactory.getLogger(AssistenteOrquestrador.class);
 
+    /** Ferramentas que só montam cartão de confirmação: rodam uma de cada vez, depois das consultas. */
+    static final String PREFIXO_ESCRITA = "propor_";
+    /** Quem vê o custo em dinheiro; os demais veem só tokens. */
+    static final String PERMISSAO_CUSTO = "INTEGRATION_MANAGE";
+
     private final AssistenteConversaUseCase conversas;
     private final AssistantIntegrationUseCase integracao;
     private final AssistenteLlmPort llm;
@@ -80,6 +93,8 @@ public class AssistenteOrquestrador {
     private final MeterRegistry metricas;
     private final Counter quedas;
     private final TaskExecutor executor;
+    /** Consultas pedidas juntas numa resposta do modelo; cheio, roda na thread do turno. */
+    private final TaskExecutor ferramentasExecutor;
     private final Map<String, Ferramenta> ferramentas = new LinkedHashMap<>();
     private final List<FerramentaDef> definicoes;
     private final Map<String, TurnoAtivo> emAndamento = new ConcurrentHashMap<>();
@@ -97,15 +112,18 @@ public class AssistenteOrquestrador {
     private final long maxTokens;
     private final int maxIteracoes;
     private final int historicoMax;
+    private final int historicoMaxCaracteres;
 
     public AssistenteOrquestrador(AssistenteConversaUseCase conversas, AssistantIntegrationUseCase integracao,
             AssistenteLlmPort llm, AssistenteUsoUseCase uso, MeterRegistry metricas,
             @Qualifier("assistenteExecutor") TaskExecutor executor,
+            @Qualifier("assistenteFerramentasExecutor") TaskExecutor ferramentasExecutor,
             List<ProvedorFerramentas> provedores,
             @Value("${assistente.sse-timeout:PT5M}") Duration sseTimeout,
             @Value("${assistente.max-tokens:8000}") long maxTokens,
             @Value("${assistente.max-iteracoes:8}") int maxIteracoes,
             @Value("${assistente.historico-max-mensagens:20}") int historicoMax,
+            @Value("${assistente.historico-max-caracteres:24000}") int historicoMaxCaracteres,
             @Value("${assistente.turno.timeout:PT4M}") Duration turnoTimeout,
             @Value("${assistente.sse.heartbeat:PT15S}") Duration heartbeat) {
         this.conversas = conversas;
@@ -117,11 +135,13 @@ public class AssistenteOrquestrador {
                 .description("Streams do assistente que caíram antes do fim (o turno continua e grava)")
                 .register(metricas);
         this.executor = executor;
+        this.ferramentasExecutor = ferramentasExecutor;
         this.clock = Clock.systemUTC();
         this.sseTimeout = sseTimeout;
         this.maxTokens = maxTokens;
         this.maxIteracoes = maxIteracoes;
         this.historicoMax = historicoMax;
+        this.historicoMaxCaracteres = historicoMaxCaracteres;
         this.turnoTimeout = turnoTimeout;
         this.heartbeat = heartbeat;
         for (ProvedorFerramentas p : provedores) {
@@ -215,19 +235,25 @@ public class AssistenteOrquestrador {
         Timer.Sample duracao = Timer.start(metricas);
         String resultado = "erro";
         try {
-            List<MensagemHistorico> historico = conversas.historico(conversaId, historicoMax).stream()
-                    .map(AssistenteOrquestrador::historico)
-                    .toList();
+            // Com o que as ferramentas mostraram e o desfecho dos cartões: "e o segundo?" precisa da lista.
+            List<MensagemHistorico> historico = HistoricoModelo.montar(conversas.historico(conversaId, historicoMax),
+                    conversas.acoes(conversaId), clock.instant(), historicoMaxCaracteres);
             PerguntaRegistrada pergunta = conversas.registrarMensagemUsuario(conversaId, username, texto);
             perguntaId = pergunta.mensagem().id();
             if (pergunta.tituloNovo() != null) {
                 writer.titulo(pergunta.tituloNovo());
             }
 
+            // Pergunta curta só de consulta pode ir a um modelo mais leve (o cliente decide se tem um).
             RespostaTurno resposta = llm.conversar(new Requisicao(credenciais, AssistentePrompt.SISTEMA, definicoes,
-                    historico, comContexto(texto, rota, tituloTela), maxTokens, maxIteracoes), turno);
-            turno.provedor = resposta.provedor();
-            turno.modelo = resposta.modelo();
+                    historico, comContexto(texto, rota, tituloTela), maxTokens, maxIteracoes,
+                    RoteamentoModelo.simples(texto)), turno);
+            if (resposta.provedor() != null) {
+                turno.provedor = resposta.provedor();
+            }
+            if (resposta.modelo() != null) {
+                turno.modelo = resposta.modelo();
+            }
             switch (resposta.motivo()) {
                 case "RECUSA" -> turno.texto(separar(turno) + "Não posso ajudar com esse pedido.");
                 case "LIMITE_ITERACOES", "LIMITE_TOKENS" -> turno.texto(separar(turno)
@@ -250,8 +276,9 @@ public class AssistenteOrquestrador {
             // Tabelas e links depois do texto: a explicação vem primeiro na tela.
             turno.descarregar();
             // Libera antes do fim: quem recebe o evento pode mandar a próxima (ou refazer) na hora.
+            UsoSse gasto = registrarUso(turno, salva.id());
             emAndamento.remove(conversaId, ativo);
-            writer.fim(salva.id(), perguntaId, turno.provedor, turno.modelo);
+            writer.fim(salva.id(), perguntaId, turno.provedor, turno.modelo, gasto.turno(), gasto.conversa());
             log.info("assistente.turno.ok provedor={} motivo={} ms={} clienteConectado={}", turno.provedor,
                     resposta.motivo(), writer.ms(), !writer.fechado());
         } catch (AssistenteProvedorException ex) {
@@ -259,14 +286,17 @@ public class AssistenteOrquestrador {
             resultado = "provedor";
             respostaGravada = gravarParcial(turno, respostaGravada);
             turno.descarregar();
+            UsoSse gasto = registrarUso(turno, respostaGravada ? mensagemId : null);
             emAndamento.remove(conversaId, ativo);
-            writer.erro("PROVEDOR", ex.getMessage(), perguntaId);
+            writer.erro("PROVEDOR", ex.getMessage(), perguntaId, gasto.turno(), gasto.conversa());
         } catch (RuntimeException ex) {
             log.error("assistente.turno.falha conversa={}", conversaId, ex);
             respostaGravada = gravarParcial(turno, respostaGravada);
             turno.descarregar();
+            UsoSse gasto = registrarUso(turno, respostaGravada ? mensagemId : null);
             emAndamento.remove(conversaId, ativo);
-            writer.erro("ERRO_INTERNO", "Não foi possível concluir a resposta. Tente de novo.", perguntaId);
+            writer.erro("ERRO_INTERNO", "Não foi possível concluir a resposta. Tente de novo.", perguntaId,
+                    gasto.turno(), gasto.conversa());
         } catch (Error ex) {
             // OutOfMemory, StackOverflow…: o stream ainda precisa de um fim legível.
             log.error("assistente.turno.falha.grave conversa={}", conversaId, ex);
@@ -274,6 +304,10 @@ public class AssistenteOrquestrador {
             writer.erro("ERRO_INTERNO", "Não foi possível concluir a resposta. Tente de novo.", perguntaId);
             throw ex;
         } finally {
+            // Qualquer saída que não passou por registrarUso (Error, falha antes do fim): o gasto ainda conta.
+            if (!turno.usoRegistrado) {
+                registrarUso(turno, respostaGravada ? mensagemId : null);
+            }
             emAndamento.remove(conversaId, ativo);
             writer.concluir();
             duracao.stop(Timer.builder("assistente.turno.duracao")
@@ -285,16 +319,35 @@ public class AssistenteOrquestrador {
     }
 
     private Mensagem gravarResposta(Turno turno) {
-        Mensagem salva = conversas.registrarRespostaAssistente(turno.mensagemId, turno.conversaId,
+        return conversas.registrarRespostaAssistente(turno.mensagemId, turno.conversaId,
                 PiiSanitizer.limpar(turno.texto.toString()), AssistenteMapper.json(turno.blocos),
                 AssistenteMapper.json(turno.links), turno.provedor, turno.modelo);
-        try {
-            uso.registrar(salva.id(), turno.uso);
-        } catch (RuntimeException ex) {
-            // O relatório de uso não pode derrubar a resposta já gravada.
-            log.warn("assistente.uso.falhou mensagem={} erro={}", salva.id(), ex.getMessage());
+    }
+
+    /** O gasto do turno e o total da conversa para o {@code fim}/{@code erro}; nulos se a gravação falhou. */
+    private record UsoSse(AssistenteTokensDTO turno, AssistenteTokensDTO conversa) {
+        static final UsoSse NENHUM = new UsoSse(null, null);
+    }
+
+    /**
+     * Grava o gasto do turno no registro que não se apaga com a conversa (uma vez por turno, com ou sem resposta) e
+     * devolve o total da conversa. Falha aqui nunca derruba o turno: a resposta já foi mostrada.
+     */
+    private UsoSse registrarUso(Turno turno, String mensagemIdGravada) {
+        if (turno.usoRegistrado) {
+            return UsoSse.NENHUM;
         }
-        return salva;
+        turno.usoRegistrado = true;
+        try {
+            uso.registrar(new RegistroUso(turno.conversaId, mensagemIdGravada, turno.username, turno.provedor,
+                    turno.modelo, turno.uso));
+            UsoConversa total = uso.usoDaConversa(turno.conversaId,
+                    FerramentaSupport.temPermissao(PERMISSAO_CUSTO));
+            return new UsoSse(AssistenteTokensDTO.de(turno.uso), AssistenteTokensDTO.de(total));
+        } catch (RuntimeException ex) {
+            log.warn("assistente.uso.falhou conversa={} erro={}", turno.conversaId, ex.getMessage());
+            return UsoSse.NENHUM;
+        }
     }
 
     /** O que já foi mostrado (texto parcial, tabelas, ações propostas) fica no histórico. */
@@ -340,10 +393,6 @@ public class AssistenteOrquestrador {
         return path.startsWith("/") && path.length() <= 200 && path.matches("[A-Za-z0-9/_\\-]+") ? path : null;
     }
 
-    private static MensagemHistorico historico(Mensagem m) {
-        return new MensagemHistorico(m.papel() == PapelMensagem.USUARIO, m.texto().isBlank() ? "(sem texto)" : m.texto());
-    }
-
     private static void comUsuario(Authentication autenticacao, String turnoId, Runnable tarefa) {
         SecurityContext contexto = SecurityContextHolder.createEmptyContext();
         contexto.setAuthentication(autenticacao);
@@ -354,6 +403,35 @@ public class AssistenteOrquestrador {
         } finally {
             MDC.remove("turnoId");
             SecurityContextHolder.clearContext();
+        }
+    }
+
+    /**
+     * Roda uma consulta com o usuário e o MDC do turno. Com o executor cheio (CallerRuns) roda na própria thread
+     * do turno, por isso restaura o que havia antes em vez de só limpar.
+     */
+    private static <T> T comoNoTurno(Authentication autenticacao, Map<String, String> mdc, Supplier<T> tarefa) {
+        SecurityContext anterior = SecurityContextHolder.getContext();
+        Map<String, String> mdcAnterior = MDC.getCopyOfContextMap();
+        SecurityContext contexto = SecurityContextHolder.createEmptyContext();
+        contexto.setAuthentication(autenticacao);
+        SecurityContextHolder.setContext(contexto);
+        if (mdc != null) {
+            MDC.setContextMap(mdc);
+        }
+        try {
+            return tarefa.get();
+        } finally {
+            if (anterior.getAuthentication() == null) {
+                SecurityContextHolder.clearContext();
+            } else {
+                SecurityContextHolder.setContext(anterior);
+            }
+            if (mdcAnterior == null) {
+                MDC.clear();
+            } else {
+                MDC.setContextMap(mdcAnterior);
+            }
         }
     }
 
@@ -389,6 +467,7 @@ public class AssistenteOrquestrador {
         private int etapas;
         private UsoTokens uso = UsoTokens.ZERO;
         private boolean propos;
+        private boolean usoRegistrado;
         /** Quem respondeu — só conhecido no fim do turno (a reserva pode ter entrado). */
         private String provedor;
         private String modelo;
@@ -418,7 +497,19 @@ public class AssistenteOrquestrador {
 
         @Override
         public void uso(long entrada, long saida, long cache) {
-            uso = uso.mais(new UsoTokens(entrada, saida, cache));
+            uso(entrada, saida, cache, 0);
+        }
+
+        @Override
+        public void uso(long entrada, long saida, long cache, long cacheEscrita) {
+            uso = uso.mais(new UsoTokens(entrada, saida, cache, cacheEscrita));
+        }
+
+        /** Antes da resposta final: o gasto de um turno que falhar já sai com o provedor e o modelo certos. */
+        @Override
+        public void emUso(String provedor, String modelo) {
+            this.provedor = provedor;
+            this.modelo = modelo;
         }
 
         @Override
@@ -433,22 +524,128 @@ public class AssistenteOrquestrador {
             if (f == null) {
                 return AssistenteLlmPort.ResultadoFerramenta.falha("Ferramenta desconhecida: " + nome);
             }
+            String etapa = inicio(f);
+            boolean falhou = true;
+            try {
+                AssistenteLlmPort.ResultadoFerramenta r = publicar(executarMedindo(f, inputJson));
+                falhou = r.erro();
+                return r;
+            } finally {
+                fim(etapa, f, falhou);
+            }
+        }
+
+        /**
+         * O lote de uma resposta do modelo. As consultas rodam juntas no executor das ferramentas, cada uma
+         * com o usuário, a origem de auditoria e o MDC do turno; as {@code propor_*} vêm depois, uma de cada
+         * vez. Os resultados voltam na ordem das chamadas, e tudo o que mexe no estado do turno (etapas, blocos,
+         * cartões, eventos do stream) fica nesta thread.
+         */
+        @Override
+        public List<AssistenteLlmPort.ResultadoFerramenta> ferramentas(List<AssistenteLlmPort.ChamadaFerramenta> chamadas) {
+            AssistenteLlmPort.ResultadoFerramenta[] saida = new AssistenteLlmPort.ResultadoFerramenta[chamadas.size()];
+            List<Integer> leituras = new ArrayList<>();
+            List<Integer> escritas = new ArrayList<>();
+            for (int i = 0; i < chamadas.size(); i++) {
+                Ferramenta f = ferramentas.get(chamadas.get(i).nome());
+                if (f == null) {
+                    saida[i] = AssistenteLlmPort.ResultadoFerramenta.falha("Ferramenta desconhecida: "
+                            + chamadas.get(i).nome());
+                } else if (f.nome().startsWith(PREFIXO_ESCRITA)) {
+                    escritas.add(i);
+                } else {
+                    leituras.add(i);
+                }
+            }
+            if (leituras.size() == 1) {
+                saida[leituras.get(0)] = umaDeCadaVez(chamadas.get(leituras.get(0)));
+            } else if (leituras.size() > 1) {
+                emParalelo(chamadas, leituras, saida);
+            }
+            for (int i : escritas) {
+                saida[i] = umaDeCadaVez(chamadas.get(i));
+            }
+            return Arrays.asList(saida);
+        }
+
+        private AssistenteLlmPort.ResultadoFerramenta umaDeCadaVez(AssistenteLlmPort.ChamadaFerramenta c) {
+            return cancelado() ? AssistenteLlmPort.ResultadoFerramenta.falha("Cancelado pelo usuário.")
+                    : ferramenta(c.nome(), c.inputJson());
+        }
+
+        private void emParalelo(List<AssistenteLlmPort.ChamadaFerramenta> chamadas, List<Integer> indices,
+                AssistenteLlmPort.ResultadoFerramenta[] saida) {
+            if (cancelado()) {
+                indices.forEach(i -> saida[i] = AssistenteLlmPort.ResultadoFerramenta.falha("Cancelado pelo usuário."));
+                return;
+            }
+            Authentication autenticacao = SecurityContextHolder.getContext().getAuthentication();
+            Map<String, String> mdc = MDC.getCopyOfContextMap();
+            List<String> etapasDoLote = new ArrayList<>();
+            List<CompletableFuture<ResultadoFerramenta>> futuros = new ArrayList<>();
+            for (int i : indices) {
+                Ferramenta f = ferramentas.get(chamadas.get(i).nome());
+                String input = chamadas.get(i).inputJson();
+                etapasDoLote.add(inicio(f));
+                futuros.add(CompletableFuture.supplyAsync(
+                        () -> comoNoTurno(autenticacao, mdc, () -> executarMedindo(f, input)), ferramentasExecutor));
+            }
+            for (int k = 0; k < indices.size(); k++) {
+                int i = indices.get(k);
+                Ferramenta f = ferramentas.get(chamadas.get(i).nome());
+                boolean falhou = true;
+                try {
+                    AssistenteLlmPort.ResultadoFerramenta r = publicar(esperar(futuros.get(k)));
+                    falhou = r.erro();
+                    saida[i] = r;
+                } finally {
+                    fim(etapasDoLote.get(k), f, falhou);
+                }
+            }
+        }
+
+        /** Até o prazo do turno (com folga): uma consulta presa não segura o turno para sempre. */
+        private ResultadoFerramenta esperar(CompletableFuture<ResultadoFerramenta> futuro) {
+            long ms = Math.max(1_000, Duration.between(clock.instant(), ativo.prazo).toMillis() + 30_000);
+            try {
+                return futuro.get(ms, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ex) {
+                futuro.cancel(true);
+                return ResultadoFerramenta.falha("A consulta demorou demais. Tente de novo.");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return ResultadoFerramenta.falha("Cancelado.");
+            } catch (ExecutionException ex) {
+                // executar() já transforma RuntimeException em falha: aqui só chega Error (OOM, StackOverflow).
+                if (ex.getCause() instanceof Error erro) {
+                    throw erro;
+                }
+                return ResultadoFerramenta.falha("Não foi possível concluir a consulta.");
+            }
+        }
+
+        private String inicio(Ferramenta f) {
             String etapa = "t" + (++etapas);
             writer.ferramenta(f.rotulo(), true);
             writer.etapa(etapa, f.rotulo(), "inicio");
-            boolean falhou = true;
+            return etapa;
+        }
+
+        private void fim(String etapa, Ferramenta f, boolean falhou) {
+            writer.ferramenta(f.rotulo(), false);
+            writer.etapa(etapa, f.rotulo(), falhou ? "falha" : "fim");
+        }
+
+        /** Pode rodar em outra thread: só lê o estado do turno e não escreve no stream. */
+        private ResultadoFerramenta executarMedindo(Ferramenta f, String inputJson) {
             Timer.Sample duracao = Timer.start(metricas);
             try {
-                AssistenteLlmPort.ResultadoFerramenta r = publicar(executar(f, inputJson));
-                falhou = r.erro();
-                return r;
+                return executar(f, inputJson);
             } finally {
                 duracao.stop(Timer.builder("assistente.ferramenta.duracao")
                         .description("Duração de uma ferramenta do assistente")
                         .tag("nome", f.nome())
                         .register(metricas));
-                writer.ferramenta(f.rotulo(), false);
-                writer.etapa(etapa, f.rotulo(), falhou ? "falha" : "fim");
             }
         }
 

@@ -3,6 +3,7 @@ package com.cernecommerce.adapter.in.assistente;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteAcaoDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteBlocoDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteLinkDTO;
+import com.cernecommerce.adapter.in.dtos.response.AssistenteTokensDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -126,23 +127,49 @@ final class SseAssistenteWriter {
 
     /** {@code perguntaId}: a pergunta deste turno, para "gerar de novo" / "editar e reenviar". */
     void fim(String mensagemId, String perguntaId, String provedor, String modelo) {
+        fim(mensagemId, perguntaId, provedor, modelo, null, null);
+    }
+
+    /**
+     * {@code uso}: tokens deste turno; {@code usoConversa}: o total atualizado da conversa (o front troca o contador
+     * sem reler a conversa). Nulos não saem.
+     */
+    void fim(String mensagemId, String perguntaId, String provedor, String modelo, AssistenteTokensDTO uso,
+            AssistenteTokensDTO usoConversa) {
         Map<String, Object> dados = new LinkedHashMap<>();
         dados.put("mensagemId", mensagemId);
         dados.put("perguntaId", perguntaId);
         dados.put("provedor", provedor);
         dados.put("modelo", modelo);
+        comUso(dados, uso, usoConversa);
         enviar("fim", dados);
     }
 
     /** {@code perguntaId} só vem quando a pergunta chegou a ser gravada ("tentar de novo" a substitui). */
     void erro(String codigo, String mensagem, String perguntaId) {
+        erro(codigo, mensagem, perguntaId, null, null);
+    }
+
+    /** Um turno que falhou também gasta: {@code uso} e {@code usoConversa} como no {@code fim}. */
+    void erro(String codigo, String mensagem, String perguntaId, AssistenteTokensDTO uso,
+            AssistenteTokensDTO usoConversa) {
         Map<String, Object> dados = new LinkedHashMap<>();
         dados.put("codigo", codigo);
         dados.put("mensagem", mensagem == null ? "Erro inesperado." : mensagem);
         if (perguntaId != null) {
             dados.put("perguntaId", perguntaId);
         }
+        comUso(dados, uso, usoConversa);
         enviar("erro", dados);
+    }
+
+    private static void comUso(Map<String, Object> dados, AssistenteTokensDTO uso, AssistenteTokensDTO usoConversa) {
+        if (uso != null) {
+            dados.put("uso", uso);
+        }
+        if (usoConversa != null) {
+            dados.put("usoConversa", usoConversa);
+        }
     }
 
     synchronized void concluir() {

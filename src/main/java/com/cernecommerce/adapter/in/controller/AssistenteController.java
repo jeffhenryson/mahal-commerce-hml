@@ -25,7 +25,10 @@ import com.cernecommerce.core.ports.in.AssistenteUsoUseCase;
 import com.cernecommerce.core.domain.model.assistente.NotaFeedback;
 import com.cernecommerce.core.domain.model.assistente.UsoMensal;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteFeedbackRegistroDTO;
+import com.cernecommerce.adapter.in.controller.AuthUtils;
+import com.cernecommerce.adapter.in.dtos.response.AssistenteTokensDTO;
 import com.cernecommerce.adapter.in.dtos.response.AssistenteUsoDTO;
+import com.cernecommerce.adapter.in.dtos.response.AssistenteUsoProprioDTO;
 import com.cernecommerce.core.ports.out.ratelimit.ResourceRateLimiterPort;
 import com.cernecommerce.infra.handler.ApiError;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,6 +78,8 @@ public class AssistenteController {
     private static final Logger log = LoggerFactory.getLogger(AssistenteController.class);
     static final String BUCKET = "assistente-mensagens";
     private static final int TEXTO_MAX = 4000;
+    /** Quem vê o custo em dinheiro; os demais veem só tokens. */
+    private static final String PERMISSAO_CUSTO = "INTEGRATION_MANAGE";
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
@@ -121,12 +126,15 @@ public class AssistenteController {
 
     @Operation(summary = "Conversa com as mensagens",
             description = "turnoEmAndamento = o servidor ainda está escrevendo uma resposta (o stream pode ter "
-                    + "caído; releia em instantes). Conversa de outro usuário: 404.")
+                    + "caído; releia em instantes). Conversa de outro usuário: 404. `uso`: tokens da conversa "
+                    + "inteira (com os turnos regerados e os que falharam); cada resposta traz o `uso` dela. "
+                    + "`custoEstimado` só com INTEGRATION_MANAGE.")
     @GetMapping("/conversas/{id}")
     @PreAuthorize("hasAuthority('ASSISTENTE_USE')")
     public ResponseEntity<AssistenteConversaDTO> obter(@PathVariable String id, Authentication auth) {
-        return ResponseEntity.ok(AssistenteMapper.detalhe(conversas.obter(id, auth.getName()), Instant.now(),
-                orquestrador.emAndamento(id)));
+        var detalhe = conversas.obter(id, auth.getName());
+        return ResponseEntity.ok(AssistenteMapper.detalhe(detalhe, Instant.now(), orquestrador.emAndamento(id),
+                uso.usoDaConversa(id, AuthUtils.hasAuthority(auth, PERMISSAO_CUSTO))));
     }
 
     @Operation(summary = "Para a resposta em andamento (botão Parar)",
@@ -267,19 +275,37 @@ public class AssistenteController {
     @GetMapping("/uso")
     @PreAuthorize("hasAuthority('INTEGRATION_MANAGE')")
     public ResponseEntity<AssistenteUsoDTO> usoDoMes(@RequestParam(required = false) String mes) {
-        java.time.YearMonth ym;
+        java.time.YearMonth ym = mes(mes);
+        UsoMensal u = uso.usoDoMes(ym);
+        return ResponseEntity.ok(new AssistenteUsoDTO(u.mes().toString(), u.limiteMensal(), u.tokensNoLimite(),
+                u.total().entrada(), u.total().saida(), u.total().cache(), u.total().cacheEscrita(),
+                u.custoEstimado(), u.moeda(),
+                u.usuarios().stream().map(p -> new AssistenteUsoDTO.Usuario(p.username(), p.respostas(),
+                        p.uso().entrada(), p.uso().saida(), p.uso().cache(), p.uso().cacheEscrita(),
+                        p.custoEstimado())).toList()));
+    }
+
+    @Operation(summary = "Uso do assistente no mês, do usuário logado",
+            description = "mes=AAAA-MM (padrão: o mês atual, no fuso da loja). Tokens das respostas do próprio "
+                    + "usuário, inclusive de conversas já apagadas e de turnos que falharam. `custoEstimado` só "
+                    + "com INTEGRATION_MANAGE.")
+    @GetMapping("/uso/meu")
+    @PreAuthorize("hasAuthority('ASSISTENTE_USE')")
+    public ResponseEntity<AssistenteUsoProprioDTO> meuUso(@RequestParam(required = false) String mes,
+            Authentication auth) {
+        java.time.YearMonth ym = mes(mes);
+        return ResponseEntity.ok(new AssistenteUsoProprioDTO(ym.toString(), AssistenteTokensDTO.de(
+                uso.usoDoUsuario(auth.getName(), ym, AuthUtils.hasAuthority(auth, PERMISSAO_CUSTO)))));
+    }
+
+    private static java.time.YearMonth mes(String mes) {
         try {
-            ym = mes == null || mes.isBlank()
+            return mes == null || mes.isBlank()
                     ? java.time.YearMonth.now(java.time.ZoneId.of("America/Sao_Paulo"))
                     : java.time.YearMonth.parse(mes.strip());
         } catch (java.time.format.DateTimeParseException ex) {
             throw new IllegalArgumentException("mes deve estar no formato AAAA-MM");
         }
-        UsoMensal u = uso.usoDoMes(ym);
-        return ResponseEntity.ok(new AssistenteUsoDTO(u.mes().toString(), u.limiteMensal(), u.tokensNoLimite(),
-                u.total().entrada(), u.total().saida(), u.total().cache(), u.custoEstimado(), u.moeda(),
-                u.usuarios().stream().map(p -> new AssistenteUsoDTO.Usuario(p.username(), p.respostas(),
-                        p.uso().entrada(), p.uso().saida(), p.uso().cache(), p.custoEstimado())).toList()));
     }
 
     @Operation(summary = "Respostas avaliadas, para ajustar o prompt",

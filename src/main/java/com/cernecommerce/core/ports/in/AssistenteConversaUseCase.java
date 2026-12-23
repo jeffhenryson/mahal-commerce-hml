@@ -61,6 +61,9 @@ public interface AssistenteConversaUseCase {
     /** As últimas mensagens antes da atual, para o histórico enviado ao modelo. */
     List<Mensagem> historico(String conversaId, int limite);
 
+    /** Todas as ações propostas na conversa, com o estado gravado: o histórico conta ao modelo o desfecho delas. */
+    List<AcaoPendente> acoes(String conversaId);
+
     /** Grava a resposta do assistente com o id gerado no início do turno e quem respondeu. */
     Mensagem registrarRespostaAssistente(String mensagemId, String conversaId, String texto, String blocosJson,
             String linksJson, String provedor, String modelo);
